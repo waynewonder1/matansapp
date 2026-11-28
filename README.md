@@ -48,9 +48,13 @@ Matan EDU installs like an app:
 Without internet, it still opens for the person last signed in on that phone. It shows what that phone loaded the last time it had internet, and a red bar says so.
 
 **What works offline:**
-- Pages opened before with internet show their records.
+- Pages opened before with internet show their records. Once a day, with internet, the app also loads every child in the teacher's own class onto the phone, so any of them can be assessed offline.
+- **Attendance, the teacher register and end-of-term scores can be saved offline.** They wait on the phone and upload by themselves when the internet is back. A bar shows how many are waiting, with an "Upload now" button.
+- Scores get their ID on the phone, so an upload that is retried never saves them twice.
+- If the database refuses a waiting save, the bar shows why, with "Try again" and "Discard".
+- Signing out with saves still waiting asks first. The saves stay on the phone until that person signs in there again.
 - A page never opened online says it needs internet.
-- Saving, AI, backups and staff changes need internet for now. (Saving attendance and scores offline is the next step.)
+- Everything else (AI, notes, report comments, backups, staff changes) needs internet.
 
 **How it works:** `sw.js` keeps the copy and `manifest.webmanifest` describes the app.
 

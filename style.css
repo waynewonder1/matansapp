@@ -214,3 +214,5 @@ header{background:radial-gradient(circle at 88% 120%,#d7262e 0 70px,transparent 
 /* offline banner */
 .offbar{background:#d7262e;color:#fff;border-radius:12px;padding:10px 14px;margin-bottom:10px}
 :root[data-contrast="high"] .offbar{background:#000}
+.offbar.ok{background:#2f8f5b}
+.offbar .ghost{background:#fff;color:#1a203a;border-color:#fff;padding:4px 12px}

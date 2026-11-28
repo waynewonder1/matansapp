@@ -61,6 +61,7 @@ function setPref(k,v){PREF[k]=v;try{localStorage.setItem("matan_pref",JSON.strin
 /* ---------- state ---------- */
 let ME=null,L=[],Q={},TERMS=[],TERMID={},CUR="",CURID=0,NOQ={},TD=null;
 let CLASSID={},CLASSIDS={},TEACH={},AREAID=[],AREAIDC={PG:[],PP1:[],PP2:[]},STAFFROWS=[],ATX_OK=false,AREAIDX={},COMP={},STAFF={},AGR=[];
+let GAVE={};  // pages whose first load failed: not retried until a tab change or the internet is back
 const S={view:"loading",sel:null,cls:"All",q:"",sess:null,rev:null,rg:undefined,rr:"",err:"",ba:0,saving:false,wq:null,eq:null,af:null,tdLoading:false,leave:null,atLoading:false,lcls:"All",lsp:false,ltier:"",batch:null,xq:{},aiBusy:null,spedit:null,gadd:false,gci:null,gcl:undefined,gcn:"",focusTab:undefined};
 
 /* ---------- small helpers ---------- */
@@ -133,6 +134,7 @@ async function loadScores(only){
     const l=byId(x.l);if(!l)return;
     if(TERMID[x.t]===CUR)l.cur=x.v;
     if(x.v.every(v=>v!==null)){l.scores.push(x.v);l.labels.push(TERMID[x.t])}});
+  (only?[byId(only)]:L).forEach(l=>{if(l)obOverlayScores(l)});
 }
 async function loadRecords(l){
   const [rows,notes,msgs,acts]=await Promise.all([
@@ -143,6 +145,7 @@ async function loadRecords(l){
   l.log=rows.map(r=>{const c=COMP[r.competency_id]||{};
     return {id:r.id,pid:r.public_id,tid:r.term_id,t:TERMID[r.term_id],cid:r.competency_id,vid:r.variant_id,a:c.a,c:c.code||"—",st:c.st||"",
       role:r.rater_role,rater:r.rater_id,score:sv(r.score),sc:r.support_code,cm:r.comment||"",adapted:!!r.adapted,rev:r.revision_of,by:STAFF[r.rater_id]||"",ts:fmtDate(r.entered_at)}});
+  obOverlayScores(l);
   l.notes=notes.map(n=>({d:fmtDate(n.created_at),x:n.body,by:n.staff?n.staff.name:""}));
   l.msgs=msgs.map(m=>({id:m.id,ch:m.channel,lang:m.language,at:fmtDate(m.sent_at),by:m.staff?m.staff.name:""}));
   l.actions=acts.map(a=>({id:a.id,action:a.action,owner_id:a.owner_id,owner:STAFF[a.owner_id]||"",due:a.due_date,dueFmt:fmtDate(a.due_date+"T00:00:00"),
@@ -198,6 +201,7 @@ async function loadAll(){
 async function loadAttendance(){
   const att=await fetchAll("attendance","learner_id,present","learner_id"),cnt={};
   att.forEach(a=>{const c=cnt[a.learner_id]=cnt[a.learner_id]||{p:0,n:0};c.n++;if(a.present)c.p++});
+  obRows("attendance").forEach(r=>{const c=cnt[r.learner_id]=cnt[r.learner_id]||{p:0,n:0};c.n++;if(r.present)c.p++});  // close enough while waiting to upload
   L.forEach(l=>{const c=cnt[l.id];l.att=c?Math.round(100*c.p/c.n):null});
 }
 
@@ -215,15 +219,105 @@ function offlineForget(){
 function offlineOwner(id){
   try{const was=localStorage.getItem("matan_cache_owner");if(was&&was!==id)offlineForget();localStorage.setItem("matan_cache_owner",id)}catch(e){}
 }
+// Saves made without internet wait here (on this phone, in localStorage) and upload by themselves later.
+// Only attendance, the teacher register and end-of-term scores; they hold ids and scores, never names.
+// Scores get their id on the phone, so an upload that is retried can never save them twice.
+const OB_KEY="matan_outbox";let OB_BUSY=false,OB_DONE=0;
+function obAll(){try{return JSON.parse(localStorage.getItem(OB_KEY)||"[]")}catch(e){return []}}
+function obSave(a){try{localStorage.setItem(OB_KEY,JSON.stringify(a))}catch(e){}}
+const obMine=()=>ME?obAll().filter(x=>x.owner===ME.id):[];
+const obRows=t=>obMine().filter(x=>x.table===t).flatMap(x=>x.rows);
+const netErr=e=>!navigator.onLine||/fetch|network|load failed|offline/i.test((e&&e.message)||String(e));
+function uuid(){if(crypto.randomUUID)return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;
+  const h=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`}
+function obSend(it){const q=sb.from(it.table);return it.op==="upsert"?q.upsert(it.rows,{onConflict:it.conflict}):q.insert(it.rows)}
+// Saves now if it can; without internet, keeps the save on this phone. Returns true when it was kept for later.
+async function saveOrQueue(it){
+  if(DEMO){await run(obSend(it));return false}
+  if(navigator.onLine){try{await run(obSend(it));return false}catch(e){if(!netErr(e))throw e}}
+  const a=obAll();a.push({...it,id:uuid(),owner:ME.id,at:new Date().toISOString(),err:""});obSave(a);offbar();return true;
+}
+async function obSync(){
+  if(OB_BUSY||DEMO||!ME||!navigator.onLine)return;
+  const mine=obMine();if(!mine.length)return;
+  OB_BUSY=true;offbar();let sent=0;const kinds=new Set();
+  for(const it of mine){
+    try{
+      const {error}=await obSend(it);
+      if(error&&error.code!=="23505")throw error;  // 23505: already saved by an earlier try
+      obSave(obAll().filter(x=>x.id!==it.id));sent++;kinds.add(it.table);
+    }catch(e){if(netErr(e))break;obSave(obAll().map(x=>x.id===it.id?{...x,err:(e&&e.message)||String(e)}:x))}
+  }
+  OB_BUSY=false;
+  if(sent){
+    OB_DONE=Date.now();
+    try{
+      if(kinds.has("attendance"))await loadAttendance();
+      if(kinds.has("assessment_records")){const ids=new Set(mine.filter(x=>x.table==="assessment_records").flatMap(x=>x.rows.map(r=>r.learner_id)));
+        for(const id of ids){const l=byId(id);if(l){await loadScores(id);if(l.loaded)await loadRecords(l)}}}
+      if(S.view==="att"){if(kinds.has("attendance"))await loadDay();if(kinds.has("staff_attendance"))await loadStaffDay()}
+    }catch(e){console.warn("Reload after upload:",e&&e.message)}
+    const typing=document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if(!typing&&S.view!=="assess")rr();
+  }
+  offbar();
+}
+// Keeps what is waiting visible after a page reloads its data from the offline copy.
+function obOverlayAtt(){
+  obRows("attendance").forEach(r=>{
+    AT.hist=AT.hist.filter(h=>!(h.learner_id===r.learner_id&&h.day===r.day)).concat([r]);
+    if(r.day===AT.date&&L.some(l=>l.id===r.learner_id&&l.cls===AT.cls)){AT.marks[r.learner_id]=r.present;AT.late[r.learner_id]=!!r.late;AT.reason[r.learner_id]=r.reason||""}});
+}
+function obOverlayStaff(){
+  obRows("staff_attendance").forEach(r=>{TA.hist=TA.hist.filter(h=>!(h.staff_id===r.staff_id&&h.day===r.day)).concat([r]);
+    if(r.day===TA.date)TA.rows[r.staff_id]={status:r.status,time_in:r.time_in||"",note:r.note||""}});
+}
+function obOverlayScores(l){
+  const rows=obRows("assessment_records").filter(r=>r.learner_id===l.id);if(!rows.length)return;
+  if(l.log){const have=new Set(l.log.map(x=>x.id));
+    rows.filter(r=>!have.has(r.id)).forEach(r=>{const c=COMP[r.competency_id]||{};
+      l.log.push({id:r.id,pid:"waiting",tid:r.term_id,t:TERMID[r.term_id],cid:r.competency_id,vid:r.variant_id,a:c.a,c:c.code||"—",st:c.st||"",role:r.rater_role,rater:r.rater_id,
+        score:sv(r.score),sc:r.support_code,cm:r.comment||"",adapted:!!r.adapted,rev:null,by:ME.name,ts:fmtDate(r.entered_at)+" (waiting to upload)",wait:true})})}
+  // the same sum as the area_scores view: teacher scores 0 to 5, averaged and rounded
+  const by={};rows.filter(r=>r.term_id===CURID&&r.rater_role==="teacher"&&/^[0-5]$/.test(r.score)).forEach(r=>{const a=(COMP[r.competency_id]||{}).a;if(a!==undefined)(by[a]=by[a]||[]).push(+r.score)});
+  Object.entries(by).forEach(([a,v])=>{if(l.cur[+a]===null)l.cur[+a]=Math.round(avg(v))});
+}
+// Once a day, with internet, loads every child in the teacher's own class onto this phone,
+// so they can be assessed later without internet even if their page was never opened.
+async function warmOffline(){
+  if(DEMO||!ME||!navigator.onLine)return;
+  const tag=ME.id+"|"+todayStr();try{if(localStorage.getItem("matan_warm")===tag)return}catch(e){}
+  for(const l of L.filter(x=>TEACHID[x.cls]===ME.id)){
+    if(!ME||!navigator.onLine)return;
+    if(S.sess&&S.sess.id===l.id)continue;
+    try{await loadRecords(l);if(SUP_OK)await loadSupport(l)}catch(e){console.warn("Offline copy:",e&&e.message);return}
+    await new Promise(r=>setTimeout(r,250));
+  }
+  try{localStorage.setItem("matan_warm",tag)}catch(e){}
+}
 function offbar(){
   const b=$("offbar");if(!b)return;
+  const wait=obMine(),bad=wait.filter(x=>x.err),n=wait.length;
+  b.classList.toggle("ok",false);
+  if(navigator.onLine&&ME&&n){
+    b.innerHTML=OB_BUSY?`<b>Uploading ${n} save${n===1?"":"s"} made without internet…</b>`
+      :`<b>${n} save${n===1?" is":"s are"} waiting on this phone.</b> ${bad.length?"":`<button class="ghost" id="obgo" style="margin-left:6px">Upload now</button>`}`
+       +bad.map(x=>`<div style="margin-top:6px">${esc(x.label)}: could not upload (${esc(x.err)}). <button class="ghost" data-obgo="1">Try again</button> <button class="ghost" data-obdrop="${x.id}">Discard</button></div>`).join("");
+    b.hidden=false;
+    const go=()=>{obSave(obAll().map(x=>x.owner===ME.id?{...x,err:""}:x));obSync()};
+    const g=$("obgo");if(g)g.onclick=go;b.querySelectorAll("[data-obgo]").forEach(x=>x.onclick=go);
+    b.querySelectorAll("[data-obdrop]").forEach(x=>x.onclick=()=>{if(confirm("Discard this save? It was never uploaded, so it will be lost.")){obSave(obAll().filter(y=>y.id!==x.dataset.obdrop));offbar()}});
+    return;
+  }
+  if(navigator.onLine&&ME&&OB_DONE&&Date.now()-OB_DONE<8000){b.classList.add("ok");b.innerHTML="<b>&#10003; Everything saved without internet has been uploaded.</b>";b.hidden=false;setTimeout(offbar,8200);return}
   if(navigator.onLine||!ME){b.hidden=true;return}
   let at="";try{const t=localStorage.getItem("matan_synced_at");if(t)at=new Date(t).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}catch(e){}
-  b.innerHTML=`<b>You are offline.</b> You are seeing what this device loaded${at?" on "+esc(at):" last time"}. Pages you have not opened with internet will be empty, and saving needs internet for now.`;
+  b.innerHTML=`<b>You are offline.</b> You are seeing what this device loaded${at?" on "+esc(at):" last time"}. Pages you have not opened with internet will be empty.${n?` <b>${n} save${n===1?" is":"s are"} waiting</b> and will upload by ${n===1?"itself":"themselves"} when the internet is back.`:" Attendance, the teacher register and end-of-term scores can still be saved: they wait on this phone and upload later. Other changes need internet."}`;
   b.hidden=false;
 }
 addEventListener("offline",offbar);
-addEventListener("online",()=>{offbar();if(ME&&!DEMO)sb.auth.getSession().catch(()=>{})});  // renews the sign-in once the internet is back
+addEventListener("online",()=>{const gave=Object.keys(GAVE).length;GAVE={};if(gave&&ME){S.err="";rr()}offbar();if(ME&&!DEMO)sb.auth.getSession().catch(()=>{}).then(()=>obSync())});
+setInterval(()=>{if(navigator.onLine&&obMine().length)obSync()},60000);  // renews the sign-in once the internet is back
 if("serviceWorker" in navigator&&(location.protocol==="https:"||/^(localhost|127\.0\.0\.1)$/.test(location.hostname)))
   navigator.serviceWorker.register("sw.js").catch(e=>console.warn("Offline helper not started:",e&&e.message));
 
@@ -243,7 +337,7 @@ async function enter(user){
   if(!DEMO)offlineOwner(user.id);
   await loadAll();
   if(navigator.onLine&&!DEMO)try{localStorage.setItem("matan_synced_at",new Date().toISOString())}catch(e){}
-  offbar();
+  offbar();setTimeout(obSync,1500);setTimeout(warmOffline,8000);
   S.view=isAdmin()?"home":"list";OV.loaded=false;render();
   setTimeout(autoMonthly,4000);  // monthly plans start by themselves (see autoMonthly)
 }
@@ -1118,10 +1212,11 @@ function assessView(){
 }
 async function finishArea(l,s,A){
   const qs=QA(l.cls,A);
-  const rows=qs.map((q,i)=>({learner_id:l.id,term_id:CURID,competency_id:q.id,variant_id:(s.v[A][i]==="B"&&q.vb)?q.vb:q.va,rater_id:ME.id,rater_role:myRole(),
+  const at=new Date().toISOString();
+  const rows=qs.map((q,i)=>({id:uuid(),entered_at:at,learner_id:l.id,term_id:CURID,competency_id:q.id,variant_id:(s.v[A][i]==="B"&&q.vb)?q.vb:q.va,rater_id:ME.id,rater_role:myRole(),
     score:String(s.g[A][i]),support_code:s.sc[A][i]||"R0",comment:(s.n[A][i]||"").trim()||null,...(SUP_OK?{adapted:!!(s.ad&&s.ad[A][i])}:{})}));
-  await run(sb.from("assessment_records").insert(rows));
-  await loadScores(l.id);await loadRecords(l);
+  const kept=await saveOrQueue({table:"assessment_records",op:"insert",rows,label:`${l.name}: ${AR(l.cls)[A].full} scores`});
+  if(kept){obOverlayScores(l)}else{await loadScores(l.id);await loadRecords(l)}
   const next=[0,1,2,3,4].find(i=>!mineSaved(l,i));
   if(next===undefined)s.finished=true;else{s.area=next;s.qi=0;s.msg=""}
 }
@@ -1251,6 +1346,7 @@ async function loadDay(){
     AT.hist=rows;
     rows.filter(r=>r.day===AT.date).forEach(r=>{AT.marks[r.learner_id]=r.present;AT.late[r.learner_id]=!!r.late;AT.reason[r.learner_id]=r.reason||""});
   }
+  obOverlayAtt();
   AT.loaded=true;
 }
 // For each learner in the class, over the last 30 days: counts and the run of absences up to the latest marked day.
@@ -1300,6 +1396,7 @@ async function loadStaffDay(){
   TA.rows={};TA.loaded=false;
   const rows=await run(sb.from("staff_attendance").select("staff_id,day,status,time_in,note").gte("day",addDays(-SDAYS)).order("day").range(0,4999));
   TA.hist=rows;rows.filter(r=>r.day===TA.date).forEach(r=>{TA.rows[r.staff_id]={status:r.status,time_in:r.time_in||"",note:r.note||""}});
+  obOverlayStaff();
   TA.loaded=true;
 }
 function staffAttView(){
@@ -1337,7 +1434,9 @@ function bindAtt(){
       const rows=Object.entries(TA.rows).filter(([,r])=>r.status).map(([id,r])=>({staff_id:id,day:TA.date,status:r.status,time_in:r.time_in||null,note:r.note||null,marked_by:ME.id}));
       if(!rows.length){S.err="Mark at least one teacher first.";render();return}
       if(S.saving)return;S.saving=true;
-      try{await run(sb.from("staff_attendance").upsert(rows,{onConflict:"staff_id,day"}));await loadStaffDay();TA.msg=`Saved for ${rows.length} teacher${rows.length===1?"":"s"}.`;S.err="";rr()}
+      try{const kept=await saveOrQueue({table:"staff_attendance",op:"upsert",conflict:"staff_id,day",rows,label:`Teacher register, ${fmtDate(TA.date+"T00:00:00")}`});
+        if(kept)obOverlayStaff();else await loadStaffDay();
+        TA.msg=kept?`Kept on this phone for ${rows.length} teacher${rows.length===1?"":"s"}. It uploads by itself when the internet is back.`:`Saved for ${rows.length} teacher${rows.length===1?"":"s"}.`;S.err="";rr()}
       catch(e){fail(e)}finally{S.saving=false}};
     return;
   }
@@ -1350,7 +1449,9 @@ function bindAtt(){
     const rows=L.filter(l=>l.cls===AT.cls&&AT.marks[l.id]!==undefined).map(l=>({learner_id:l.id,day:AT.date,present:AT.marks[l.id],...(ATX_OK?{late:!!AT.late[l.id],reason:AT.marks[l.id]?null:(AT.reason[l.id]||null)}:{})}));
     if(!rows.length){S.err="Mark at least one learner first.";render();return}
     if(S.saving)return;S.saving=true;
-    try{await run(sb.from("attendance").upsert(rows,{onConflict:"learner_id,day"}));await loadAttendance();await loadDay();AT.msg=`Saved for ${rows.length} learner${rows.length===1?"":"s"}.`;S.err="";rr()}
+    try{const kept=await saveOrQueue({table:"attendance",op:"upsert",conflict:"learner_id,day",rows,label:`${AT.cls} attendance, ${fmtDate(AT.date+"T00:00:00")}`});
+      if(kept)obOverlayAtt();else{await loadAttendance();await loadDay()}
+      AT.msg=kept?`Kept on this phone for ${rows.length} learner${rows.length===1?"":"s"}. It uploads by itself when the internet is back.`:`Saved for ${rows.length} learner${rows.length===1?"":"s"}.`;S.err="";rr()}
     catch(e){fail(e)}finally{S.saving=false}};
 }
 
@@ -1928,14 +2029,14 @@ function repView(){
 async function ensureRep(){
   const l=byId(S.rsel);if(!l||!has(l))return;
   const label=l.labels.includes(S.rterm)?S.rterm:l.labels[l.labels.length-1],tid=termIdOf(label),k=l.id+"|"+tid;
-  if(S.repBusy)return;
+  if(S.repBusy||GAVE["r"+k])return;
   const need=[];
   if(COV_OK&&!CIDONE)need.push(loadCurr());
   if(CHK_OK&&!l.chkLoaded)need.push(loadChecks(l));
   if(!RCN[k])need.push(loadRC(l,tid));
   if(!need.length)return;
   S.repBusy=true;
-  try{await Promise.all(need)}catch(e){S.repBusy=false;return fail(e)}
+  try{await Promise.all(need)}catch(e){S.repBusy=false;GAVE["r"+k]=1;return fail(e)}
   S.repBusy=false;rr();
 }
 function bindRep(){
@@ -2197,7 +2298,8 @@ function render(){
   demoBar();
   const m=$("main");
   $("me").innerHTML=ME&&S.view!=="login"?`<span class="muted">Signed in as ${esc(ME.name)} · ${ROLEN[ME.role]||"Teacher"}</span> <button class="ghost" id="signout">Sign out</button>`:"";
-  const so=$("signout");if(so)so.onclick=async()=>{if(DEMO){location.href=location.pathname;return}if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut(navigator.onLine?undefined:{scope:"local"}).catch(()=>{});offlineForget();ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
+  const so=$("signout");if(so)so.onclick=async()=>{if(DEMO){location.href=location.pathname;return}
+    const w=obMine().length;if(w&&!confirm(`${w} save${w===1?" has":"s have"} not uploaded yet. If you sign out now, ${w===1?"it waits":"they wait"} on this phone until you sign in here again with internet. Sign out anyway?`))return;if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut(navigator.onLine?undefined:{scope:"local"}).catch(()=>{});offlineForget();ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
   if(S.view==="loading"){$("nav").innerHTML="";m.innerHTML=`<p class="muted">Loading…</p>`;return}
   if(S.view==="login"||!ME){
     $("nav").innerHTML="";m.innerHTML=loginView();
@@ -2206,7 +2308,7 @@ function render(){
   const tabs=(isAdmin()?[["home","Overview"]]:[]).concat([["list","Learners"],["queue","Assessment"],["att","Attendance"],["cov","Curriculum"],["rep","Report cards"],["par","Parents"],["bank","Question bank"+(pend?` (${pend} to approve)`:"")]]).concat(isAdmin()?[["add","Add learners"]]:[]).concat(isHead()?[["teach","Teaching insights"],["staff","Staff"]]:[]);
   const cur=S.view==="profile"?"list":S.view==="assess"||S.view==="check"?"queue":S.view;
   $("nav").innerHTML=tabs.map(t=>`<button data-t="${t[0]}" ${cur===t[0]?'aria-current="page"':''}>${t[1]}</button>`).join("");
-  $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
+  $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
   applyPrefs();
   const err=S.err?`<div class="note watch" role="alert">${esc(S.err)} <button class="ghost" id="dismiss" style="padding:2px 10px;font-size:.8rem">Dismiss</button></div>`:"";
   m.innerHTML=err+(S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());
@@ -2214,21 +2316,21 @@ function render(){
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
   if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i))}
   if(S.view==="check"){bindCheck();bindTabs()}
-  if(S.view==="cov"){bindCov();bindTabs();if(COV_OK&&!CIDONE&&!S.covLoading){S.covLoading=true;loadCurr().then(()=>{S.covLoading=false;render()}).catch(e=>{S.covLoading=false;fail(e)})}}
+  if(S.view==="cov"){bindCov();bindTabs();if(COV_OK&&!CIDONE&&!S.covLoading&&!GAVE.cov){S.covLoading=true;loadCurr().then(()=>{S.covLoading=false;render()}).catch(e=>{S.covLoading=false;GAVE.cov=1;fail(e)})}}
   if(S.view==="rep"){bindRep();ensureRep()}
   if(S.view==="par")bindPm();
   if(S.view==="assess"){bindAssess();bindTabs()}
   if(S.view==="bank"){bindBank();bindTabs();bindPdf();if(COV_OK&&!CIDONE&&!S.ciTried){S.ciTried=true;ensureCurr().then(()=>{if(S.view==="bank")rr()})}}
   if(S.view==="att"){bindAtt();
-    if(S.attTab==="staff"){if(ATX_OK&&!TA.loaded&&!S.atLoading){S.atLoading=true;if(!TA.date)TA.date=todayStr();loadStaffDay().then(()=>{S.atLoading=false;render()}).catch(e=>{S.atLoading=false;fail(e)})}}
-    else if(!AT.loaded&&!S.atLoading){S.atLoading=true;if(!AT.date)AT.date=todayStr();loadDay().then(()=>{S.atLoading=false;render()}).catch(e=>{S.atLoading=false;fail(e)})}}
+    if(S.attTab==="staff"){if(ATX_OK&&!TA.loaded&&!S.atLoading&&!GAVE.sat){S.atLoading=true;if(!TA.date)TA.date=todayStr();loadStaffDay().then(()=>{S.atLoading=false;render()}).catch(e=>{S.atLoading=false;GAVE.sat=1;fail(e)})}}
+    else if(!AT.loaded&&!S.atLoading&&!GAVE.att){S.atLoading=true;if(!AT.date)AT.date=todayStr();loadDay().then(()=>{S.atLoading=false;render()}).catch(e=>{S.atLoading=false;GAVE.att=1;fail(e)})}}
   if(S.view==="home"){bindHome();if(!OV.loaded&&!S.ovLoading){S.ovLoading=true;loadOverview().then(()=>{S.ovLoading=false;render()}).catch(e=>{S.ovLoading=false;OV.loaded=true;fail(e)})}}
   if(S.view==="add")bindAdd();
-  if(S.view==="staff"){bindStaff();if(!SD.loaded&&!S.sdLoading){S.sdLoading=true;loadStaff().then(()=>{S.sdLoading=false;render()}).catch(e=>{S.sdLoading=false;fail(e)})}}
-  if(S.view==="teach"){bindTeach();if(!TD&&!S.tdLoading){S.tdLoading=true;loadTeachData().then(()=>{S.tdLoading=false;render()}).catch(e=>{S.tdLoading=false;fail(e)})}}
+  if(S.view==="staff"){bindStaff();if(!SD.loaded&&!S.sdLoading&&!GAVE.staff){S.sdLoading=true;loadStaff().then(()=>{S.sdLoading=false;render()}).catch(e=>{S.sdLoading=false;GAVE.staff=1;fail(e)})}}
+  if(S.view==="teach"){bindTeach();if(!TD&&!S.tdLoading&&!GAVE.teach){S.tdLoading=true;loadTeachData().then(()=>{S.tdLoading=false;render()}).catch(e=>{S.tdLoading=false;GAVE.teach=1;fail(e)})}}
   if(S.view==="profile"){
     const l=byId(S.sel);
-    if(l&&!l.loaded&&!S.loadingProfile){S.loadingProfile=true;loadRecords(l).then(()=>{S.loadingProfile=false;render()}).catch(e=>{S.loadingProfile=false;fail(e)})}
+    if(l&&!l.loaded&&!S.loadingProfile&&!GAVE["p"+l.id]){S.loadingProfile=true;loadRecords(l).then(()=>{S.loadingProfile=false;render()}).catch(e=>{S.loadingProfile=false;GAVE["p"+l.id]=1;fail(e)})}
     if(CHK_OK&&l&&l.loaded&&!l.chkLoaded&&!S.loadingChk){S.loadingChk=true;loadChecks(l).then(()=>{S.loadingChk=false;render()}).catch(e=>{S.loadingChk=false;l.chkLoaded=true;fail(e)})}
     bindProfile();
   }
