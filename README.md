@@ -15,7 +15,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Set up
 
-1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 11 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
+1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 12 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
 2. **Secrets.** In Vercel, open your project, then Settings, then Environment Variables. Add these for Production and Preview:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
@@ -74,6 +74,16 @@ The Parents page sends every parent in a class either a personal **term update**
 - Messages never mention support tiers, needs or health.
 - Teachers see only their own class.
 
+## Data protection tools (director)
+
+These need migration 12. They are on the Staff page, under Data protection, and on each child's page.
+
+- **Download everything about a child:** for a guardian's request under the Kenya Data Protection Act (section 26). It saves one readable file (HTML) with every record about the child, including health information. Open it to read or print it, give it only to the guardian, then delete it from the computer.
+- **How long records are kept:** the director chooses 1 to 7 years after a child leaves. "Mark as left school" now records the date. Nothing is deleted by itself. The Overview says when a child's time is up, and when no rule has been chosen yet.
+- **Delete a child's records:** only for a child already marked as left. You must give a reason and type the child's first name. It deletes everything about the child in one step that cannot be half done (`matan_erase_learner` in the database). It cannot be undone, and later backups will not have the records.
+- **The deletion list:** a note is kept of each deletion with the date, class, reason, number of records and who did it, but **no name**. This lets the school show it deleted records without keeping them.
+- **Bring back:** returns a child marked as left by mistake to the class lists.
+
 ## Privacy
 
 No child's or guardian's name, phone number, email or ID number is sent to the AI: the server removes them from any typed text first (`api/_privacy.js`). The support-tier suggestion does send the doctor's report with those details removed, because that is what it reads. AI features only run when the guardian's AI consent is recorded, and the server checks it. The AI only drafts: a teacher reads and approves everything. Children's health information is sensitive under the Kenya Data Protection Act 2019. See `docs/privacy-review.md` for the full review and the school's to-do list (ODPC registration, Gemini paid tier, consent forms, retention).
@@ -84,6 +94,7 @@ No child's or guardian's name, phone number, email or ID number is sent to the A
 - "No guardian consent": tick the consent box on the learner's page first.
 - A new tab says it needs migration-8: run `sql/migration-8-checks-curriculum-reports.sql`.
 - The question bank shows "Needs sight" but no "Add touch version" button: run `SQL/Migration 9 touch questions`.
+- The Staff page says to run migration 12, or there is no "Download everything" button on a child's page: run `SQL/Migration 12 data protection`.
 - No "Open the curriculum design" button on the Curriculum page: run `SQL/Migration 11 curriculum PDFs`. If the button says the design "has not been uploaded yet", upload `PG.pdf`, `PP1.pdf` and `PP2.pdf` in Supabase under Storage > curriculum. The bucket is private, so only signed-in staff can open them.
 
 ## Backups

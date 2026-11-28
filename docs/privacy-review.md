@@ -16,7 +16,7 @@
 | Registration with the ODPC | **Action needed.** Schools must register as data controllers, whatever their size. |
 | Backups | **Fixed in this update.** Supabase's free plan keeps none. The director can now download a password-locked backup from the app. |
 | Consent forms | **Advisor to check.** The app records consent; the paper forms must say clearly what is collected, why, and that it is stored and processed outside Kenya. |
-| Keeping and deleting records | **Gap.** No written retention period, and the app can hide a child who has left but cannot fully delete their records yet. |
+| Keeping and deleting records | **Tools ready (29 Nov 2026); the school decides the period.** The app records when a child leaves, reminds the director when the chosen period ends, can download everything about a child, and can delete a child's records completely. |
 | Data breach plan | **Gap.** No written plan for the 72-hour report to the Data Commissioner. |
 
 ## 2. What the app holds
@@ -63,11 +63,11 @@ Nothing is sent unless the guardian's **AI consent** is recorded for that child.
 |---|---|---|---|
 | s.18 | Register with the Data Commissioner | Not an app matter | **Action A1** |
 | s.25 | Collect only what is needed, keep it accurate and secure | Only learning, attendance and support data; staff can correct records; revisions are kept | Good |
-| s.26, s.40 | Rights to access, correct and delete | Records can be corrected; the report card and profile show what is held. No one-step export or full deletion of one child yet | **Gap, action A6** |
+| s.26, s.40 | Rights to access, correct and delete | Records can be corrected. The director can download everything about a child as one readable file, and delete all of a child's records in one step. A note without the name records each deletion | Good |
 | s.29 | Tell guardians what is collected and why | Done on paper at admission, if the forms say so | **Advisor to check, A3** |
 | s.30, s.32, s.33 | Lawful basis; consent from a parent or guardian for a child; can be withdrawn | AI and support-needs consents are recorded with date and who gave them, and can be withdrawn; AI stops when withdrawn | Good in the app; forms to check |
 | s.31 | Impact assessment for high-risk processing | Children's health data and AI use are likely high risk | **Action A5** |
-| s.39 | Keep data no longer than needed | No written period; leavers are only hidden | **Gap, action A6** |
+| s.39 | Keep data no longer than needed | The director sets the period in the app (1 to 7 years after leaving). The date a child leaves is recorded, and the Overview says when records are due for deletion. Nothing is deleted without the director | **School to decide the period, A6** |
 | s.41 | Privacy by design and default | Class-level access in the database, consent checks on the server, names removed before AI, AI only drafts and a teacher approves, demo mode with made-up children for presentations | Good |
 | s.42 | Written contracts with processors | Supabase, Vercel and Google each publish data processing terms | **Action A4** |
 | s.43 | Report a breach to the Commissioner within 72 hours | No written plan | **Action A7** |
@@ -106,7 +106,7 @@ Supabase's **free plan keeps no backups** at all. Before this update, a damaged 
 | A3 | **Consent forms:** have the advisor check that the admission and support forms say what is collected (including health), why, who can see it, that it is stored and processed **outside Kenya** (EU and USA) by named providers, that AI drafts suggestions, and how to withdraw. Separate tick boxes for AI use and for support or health data. | Advisor | High |
 | A4 | **Processor terms:** accept or keep a copy of the data processing terms of Supabase, Vercel and Google (Gemini paid terms). Note the safeguards relied on for transfers abroad. | Director | Medium |
 | A5 | **Impact assessment (DPIA):** a short written assessment of the risks of holding children's health data and using AI, and the measures in this document. Sections 2 to 7 can be used as its base. | Director with advisor | Medium |
-| A6 | **Retention and deletion:** decide how long records are kept after a child leaves (for example, until the end of the following year, then deleted). The app can then get a "delete this child's records" step and a "download everything about this child" step for guardian requests. | Director decides; developer builds | Medium |
+| A6 | **Retention and deletion:** decide with the advisor how long records are kept after a child leaves, and set it on the Staff page (Data protection). The app's tools are built: download everything about a child, delete a child's records, and reminders when the period ends. Children who left before 29 Nov 2026 have no leaving date recorded: review them once on the Staff page. | Director decides | Medium |
 | A7 | **Breach plan:** one page saying who decides, how to change passwords and lock accounts, and how to tell the ODPC within 72 hours and guardians when needed. | Director | Medium |
 | A8 | **Backups:** download a locked backup at least monthly; test a restore once on a spare project. | Director | Medium |
 | A9 | **Own the accounts:** move Supabase (and ideally Vercel and the Gemini key) into accounts owned by the school, not by individuals (task 10). | Director / developer | Medium |

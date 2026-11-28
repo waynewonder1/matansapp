@@ -59,6 +59,11 @@ deps = {t: set() for t in tables}
 for a, b in re.findall(r"alter table public\.(\w+) add constraint \w+ FOREIGN KEY \(\w+\) REFERENCES (\w+)\(", rebuild):
     if a in deps and b in deps and a != b:
         deps[a].add(b)
+# Links written inside "create table" (newer migrations) rather than as separate constraints.
+for a, body in re.findall(r"create table if not exists public\.(\w+) \((.*?)\n\);", rebuild, re.S):
+    for b in re.findall(r"references public\.(\w+)\(", body):
+        if a in deps and b in deps and a != b:
+            deps[a].add(b)
 order, left = [], dict(deps)
 while left:
     ready = sorted(t for t, d in left.items() if not (d & set(left)))
@@ -117,6 +122,11 @@ out += ["alter table public.learner_tiers enable trigger user;", "alter table pu
         "-- 3. new ids carry on after the restored ones"]
 for sq, t, c in re.findall(r"alter sequence public\.(\w+) owned by public\.(\w+)\.(\w+);", rebuild):
     out.append(f"select setval('public.{sq}', greatest(1, (select coalesce(max({c}), 1) from public.{t})));")
+# Tables numbered by a serial column that the list above may miss (for example erasure_log from migration 12).
+for t in order:
+    rows = tables[t]
+    if rows and isinstance(rows[0].get("id"), int):
+        out.append(f"select setval(s, greatest(1, (select coalesce(max(id), 1) from public.{t}))) from (select pg_get_serial_sequence('public.{t}', 'id') s) x where s is not null;")
 out.append("select setval('public.record_seq', greatest(1000, (select coalesce(max(nullif(regexp_replace(public_id, '\\D', '', 'g'), '')::bigint), 1000) from public.assessment_records)));")
 out += ["", "commit;", "notify pgrst, 'reload schema';", ""]
 

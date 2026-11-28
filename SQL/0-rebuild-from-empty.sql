@@ -1587,6 +1587,104 @@ insert into curriculum_items (cls, area, code, strand, name, lessons, term, sort
 on conflict (cls, area, code) do nothing
 on conflict do nothing;
 
+-- 11c. data protection: date left, settings, erasure log and the delete function (from migration 12)
+-- Migration 12: data protection (Kenya Data Protection Act 2019, sections 26, 39 and 40).
+-- Run once in the Supabase SQL Editor. Safe to run again.
+--
+-- 1. learners.left_on: the day a child was marked as having left, so the school can apply its rule
+--    for how long records are kept. Children who left before this migration have no date.
+-- 2. matan_settings: school-wide settings. The first one is how many years records are kept after a child leaves.
+-- 3. erasure_log: a note that a child's records were deleted, when, by whom and why. It holds NO name or
+--    other detail about the child, only the class and dates, so the school can show it deleted on request.
+-- 4. matan_erase_learner(): deletes everything about one child who has left, in one step that cannot be
+--    half done. Only the director can run it, and only for a child already marked as having left.
+
+alter table public.learners add column if not exists left_on date;
+
+create table if not exists public.matan_settings (
+  key text primary key,
+  value jsonb not null,
+  updated_by uuid references public.staff(id),
+  updated_at timestamptz not null default now()
+);
+alter table public.matan_settings enable row level security;
+drop policy if exists staff_read_settings on public.matan_settings;
+create policy staff_read_settings on public.matan_settings for select to authenticated
+  using ((select public.staff_role()) is not null);
+drop policy if exists head_writes_settings on public.matan_settings;
+create policy head_writes_settings on public.matan_settings for all to authenticated
+  using ((select public.staff_role()) = 'head') with check ((select public.staff_role()) = 'head');
+
+create table if not exists public.erasure_log (
+  id bigserial primary key,
+  erased_at timestamptz not null default now(),
+  erased_by uuid references public.staff(id),
+  class_name text,
+  joined_on date,
+  left_on date,
+  reason text not null,
+  records_deleted jsonb not null default '{}'::jsonb
+);
+alter table public.erasure_log enable row level security;
+drop policy if exists head_reads_erasures on public.erasure_log;
+create policy head_reads_erasures on public.erasure_log for select to authenticated
+  using ((select public.staff_role()) = 'head');
+-- No insert, update or delete rule: only matan_erase_learner() writes here.
+
+create or replace function public.matan_erase_learner(p_learner uuid, p_reason text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  l record;
+  counts jsonb := '{}'::jsonb;
+  t text;
+  n bigint;
+begin
+  if (select public.staff_role()) is distinct from 'head' then
+    raise exception 'Only the director can delete a child''s records.';
+  end if;
+  if coalesce(trim(p_reason), '') = '' then
+    raise exception 'Give a reason for deleting the records.';
+  end if;
+  select le.*, c.name as class_name into l
+    from learners le left join classes c on c.id = le.class_id
+   where le.id = p_learner for update of le;
+  if not found then
+    raise exception 'This child was not found. The records may already be deleted.';
+  end if;
+  if l.active then
+    raise exception 'Mark the child as having left Matan first.';
+  end if;
+
+  -- count what is about to go, table by table (for the erasure log; numbers only)
+  foreach t in array array['guardians','assessment_records','assessment_notes','attendance','check_records','teacher_notes',
+    'ai_insights','parent_messages','follow_up_actions','score_reviews','report_comments','learner_consents',
+    'learner_support_profiles','learner_health_notes','learner_reports','learner_needs','learner_accommodations',
+    'learner_goals','learner_tiers','learner_questions','learner_question_records','audit_log'] loop
+    if to_regclass('public.' || t) is not null then
+      execute format('select count(*) from public.%I where learner_id = $1', t) into n using p_learner;
+      if n > 0 then counts := counts || jsonb_build_object(t, n); end if;
+    end if;
+  end loop;
+
+  -- scores point at the scores they correct, so those links are cleared first
+  update assessment_records set revision_of = null where learner_id = p_learner and revision_of is not null;
+  delete from assessment_records where learner_id = p_learner;
+  delete from audit_log where learner_id = p_learner;
+  -- everything else about the child is deleted with the child (ON DELETE CASCADE)
+  delete from learners where id = p_learner;
+
+  insert into erasure_log (erased_by, class_name, joined_on, left_on, reason, records_deleted)
+  values (auth.uid(), l.class_name, l.joined_on, l.left_on, trim(p_reason), counts);
+  return counts;
+end;
+$$;
+revoke all on function public.matan_erase_learner(uuid, text) from public, anon;
+grant execute on function public.matan_erase_learner(uuid, text) to authenticated;
+
 -- 12. new ids carry on after the copied ones
 select setval('public.classes_id_seq', greatest(1, (select coalesce(max(id), 1) from public.classes)));
 select setval('public.learning_areas_id_seq', greatest(1, (select coalesce(max(id), 1) from public.learning_areas)));

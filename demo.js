@@ -25,7 +25,7 @@
   for (const k of ["staff", "learners", "guardians", "assessment_records", "teacher_notes", "attendance", "ai_insights", "parent_messages", "follow_up_actions",
     "score_reviews", "learner_consents", "learner_support_profiles", "learner_health_notes", "learner_needs", "learner_accommodations", "learner_goals",
     "goal_progress", "learner_questions", "learner_question_records", "staff_attendance", "learner_tiers", "learner_reports", "curriculum_coverage",
-    "check_records", "assessment_notes", "report_comments", "audit_log"]) T[k] = [];
+    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log"]) T[k] = [];
 
   const STAFF = {
     head: { id: "de500000-0000-4000-8000-000000000001", name: "Mrs. Wairimu (demo director)", role: "head", phone: null, active: true },
@@ -51,9 +51,17 @@
     const id = uid();
     const k = { id, cls, first: full.split(" ")[0], ability: 2 + rnd() * 2.2, growth: -0.15 + rnd() * 0.55, attend: i === 3 ? 0.72 : 0.9 + rnd() * 0.09, i };
     kids.push(k);
-    T.learners.push({ id, full_name: full, class_id: CLS[cls], birth_year: year - AGE[cls], joined_on: cls === "PP2" ? "2025-01-08" : "2026-01-07", photo_url: null, photo_consent: false, active: true });
+    T.learners.push({ id, full_name: full, class_id: CLS[cls], birth_year: year - AGE[cls], joined_on: cls === "PP2" ? "2025-01-08" : "2026-01-07", photo_url: null, photo_consent: false, active: true, left_on: null });
     T.guardians.push({ id: uid(), learner_id: id, name: (i % 2 ? "Baba " : "Mama ") + k.first, phone: "0700 000 " + String(100 + kids.length).padStart(3, "0") });
   }));
+  // Two children who have left, for the data protection panel: one left long ago, one this year.
+  [["Nuru Wekesa", "PP2", "2023-11-24", "2022-01-10"], ["Lulu Kamande", "PP1", "2026-07-17", "2026-01-07"]].forEach(([full, cls, left, joined], i) => {
+    const id = uid();
+    T.learners.push({ id, full_name: full, class_id: CLS[cls], birth_year: year - AGE[cls] - 2, joined_on: joined, photo_url: null, photo_consent: false, active: false, left_on: left });
+    T.guardians.push({ id: uid(), learner_id: id, name: (i ? "Mama " : "Baba ") + full.split(" ")[0], phone: "0700 000 9" + (10 + i) });
+    T.teacher_notes.push({ id: uid(), learner_id: id, staff_id: TEACHER[cls], body: "Settled well and made friends quickly.", created_at: left + "T09:00:00Z" });
+    T.attendance.push({ learner_id: id, day: left, present: true, late: false, reason: null });
+  });
   const kid = (first) => kids.find((k) => k.first === first);
   // A few children whose scores make the "keep an eye on" list.
   kid("Hodari").ability = 1.6; kid("Hodari").growth = -0.25; kid("Juma").ability = 1.9;
@@ -148,8 +156,8 @@
   }));
 
   /* ---------------- a small stand-in for the Supabase database ---------------- */
-  const NOID = new Set(["attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
-  const INTID = new Set(["classes", "learning_areas", "terms", "competencies", "audit_log"]);
+  const NOID = new Set(["matan_settings", "attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
+  const INTID = new Set(["classes", "learning_areas", "terms", "competencies", "audit_log", "erasure_log"]);
   const DEF = {
     question_variants: { status: "pending", touch_status: "pending", created_at: "now" }, competencies: { source: "curriculum" },
     learners: { active: true, photo_consent: false }, staff: { active: true },
@@ -263,6 +271,26 @@
       getSession: async () => ({ data: { session: session() }, error: null }),
       signInWithPassword: async () => ({ data: { user: session().user, session: session() }, error: null }),
       signOut: async () => ({ error: null }),
+    },
+    // matan_erase_learner (migration 12), done the same way as the database function
+    rpc: async (fn, a) => {
+      if (fn !== "matan_erase_learner") return { data: null, error: { message: `function ${fn} is not part of the demo` } };
+      const me = T.staff.find((s) => s.id === demo.user);
+      if (!me || me.role !== "head") return { data: null, error: { message: "Only the director can delete a child's records." } };
+      const l = T.learners.find((x) => x.id === a.p_learner);
+      if (!l) return { data: null, error: { message: "This child was not found. The records may already be deleted." } };
+      if (l.active) return { data: null, error: { message: "Mark the child as having left Matan first." } };
+      const counts = {}, goals = T.learner_goals.filter((g) => g.learner_id === l.id).map((g) => g.id);
+      for (const t of Object.keys(T)) {
+        if (t === "learners" || !T[t].length || !("learner_id" in T[t][0])) continue;
+        const n = T[t].filter((r) => r.learner_id === l.id).length;
+        if (n) { counts[t] = n; T[t] = T[t].filter((r) => r.learner_id !== l.id); }
+      }
+      T.goal_progress = T.goal_progress.filter((r) => !goals.includes(r.goal_id));
+      T.learners = T.learners.filter((x) => x.id !== l.id);
+      const cls = (T.classes.find((c) => c.id === l.class_id) || {}).name || null;
+      T.erasure_log.push({ id: T.erasure_log.length + 1, erased_at: iso(new Date()), erased_by: demo.user, class_name: cls, joined_on: l.joined_on, left_on: l.left_on, reason: a.p_reason, records_deleted: counts });
+      return { data: counts, error: null };
     },
     storage: { from: () => ({ createSignedUrl: async () => ({ data: null, error: { message: "The curriculum PDFs are not part of the demo." } }) }) },
   };

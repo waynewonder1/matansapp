@@ -45,6 +45,7 @@ const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Commu
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
 let SUP_OK=true,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
+let PRIV_OK=false,RET=null;  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
 const PREF={size:0,hc:false};
@@ -164,6 +165,9 @@ async function probeSupport(){
   catch(e){SUP_OK=false}
   AI_OK=false;
   try{await run(sb.from("attendance").select("late,reason").limit(1));await run(sb.from("staff_attendance").select("id").limit(1));ATX_OK=true}catch(e){ATX_OK=false}
+  PRIV_OK=false;RET=null;
+  try{await run(sb.from("learners").select("left_on").limit(1));const st=await run(sb.from("matan_settings").select("key,value"));PRIV_OK=true;
+    const r=st.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null}catch(e){}
   if(SUP_OK){try{await run(sb.from("learner_questions").select("id").limit(1));await run(sb.from("learner_goals").select("source").limit(1));AI_OK=true}catch(e){}}
   TIER_OK=false;MONTH_OK=false;
   if(AI_OK){try{await run(sb.from("learner_tiers").select("learner_id").limit(1));await run(sb.from("learner_reports").select("learner_id").limit(1));await run(sb.from("learner_questions").select("month,sub_strand").limit(1));await run(sb.from("learner_goals").select("month").limit(1));TIER_OK=true;MONTH_OK=true}catch(e){}}
@@ -1070,7 +1074,7 @@ function profileView(){
    <div style="flex:1;min-width:240px"><h2 style="font-size:1.7rem">${esc(l.name)}</h2>
    <dl class="facts"><div><dt>Class</dt><dd>${l.cls}</dd></div><div><dt>Class teacher</dt><dd>${esc(TEACH[l.cls]||"")}</dd></div><div><dt>Age</dt><dd>${l.age!==null?l.age+" years":"—"}</dd></div><div><dt>Joined</dt><dd>${l.joined||"—"}</dd></div>
    <div><dt>Attendance</dt><dd>${l.att!==null?l.att+"%":"Not recorded"}</dd></div><div><dt>Guardian</dt><dd>${esc(l.guardian||"—")}</dd></div><div><dt>Guardian phone</dt><dd>${esc(l.phone||"—")}</dd></div><div><dt>Average score</dt><dd>${c?f1(avg(c))+" out of 5":"—"}</dd></div></dl>
-   ${ME.role==="head"?(S.leave===l.id?`<p class="note watch" style="margin:8px 0">Mark ${esc(l.name)} as having left Matan? They disappear from the lists. Their records are kept. <button class="ghost" id="leaveyes" style="padding:2px 10px;font-size:.8rem">Yes, mark as left</button> <button class="ghost" id="leaveno" style="padding:2px 10px;font-size:.8rem">Cancel</button></p>`:`<button class="ghost" id="leavebtn" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">Mark as left school</button>`):""}
+   ${ME.role==="head"?(S.leave===l.id?`<p class="note watch" style="margin:8px 0">Mark ${esc(l.name)} as having left Matan? They disappear from the lists. Their records are kept. <button class="ghost" id="leaveyes" style="padding:2px 10px;font-size:.8rem">Yes, mark as left</button> <button class="ghost" id="leaveno" style="padding:2px 10px;font-size:.8rem">Cancel</button></p>`:`<button class="ghost" id="dpexp" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem" ${DP.busy===l.id?"disabled":""}>${DP.busy===l.id?"Preparing…":"Download everything about "+esc(l.name.split(" ")[0])}</button><button class="ghost" id="leavebtn" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">Mark as left school</button>`):""}${S.pmsg&&S.pmsg.id===l.id?`<div class="note ${S.pmsg.bad?"watch":"good"}" role="status" style="margin:8px 0 0">${esc(S.pmsg.t)}</div>`:""}
    ${[0,1,2,3,4].every(a=>mineSaved(l,a))?`<span class="tag ok">${CUR} done</span>`:`<button class="primary" id="go" style="margin-top:8px">${[0,1,2,3,4].some(a=>mineSaved(l,a))?"Continue":"Start"} ${CUR} end-of-term exam</button>`}
    ${CHK_OK&&canEdit(l)?`<button class="ghost" id="gochk" style="margin-top:8px">Small check</button>`:""} ${has(l)?`<button class="ghost" id="gorep" style="margin-top:8px">Report card</button>`:""}</div></div>
   ${termPanel(l)}
@@ -1101,9 +1105,10 @@ function bindProfile(){
   const go=$("go");if(go)go.onclick=()=>begin(l.id);
   [["gochk",()=>beginCheck(l.id)],["gochk2",()=>beginCheck(l.id)],["gorep",()=>{S.rcls=l.cls;S.rsel=l.id;S.rterm=null;S.view="rep";render()}]].forEach(([id,f])=>{const e=$(id);if(e)e.onclick=f});
   const lb=$("leavebtn");if(lb)lb.onclick=()=>{S.leave=l.id;rr()};
+  const dx=$("dpexp");if(dx)dx.onclick=()=>exportLearner(l.id).then(()=>{S.pmsg={id:l.id,t:DP.err||DP.msg,bad:!!DP.err};DP.err="";DP.msg="";rr()});
   const ln=$("leaveno");if(ln)ln.onclick=()=>{S.leave=null;rr()};
   const ly=$("leaveyes");if(ly)ly.onclick=async()=>{
-    try{await run(sb.from("learners").update({active:false}).eq("id",l.id));S.leave=null;S.view="list";await loadAll();render()}catch(e){fail(e)}};
+    try{await run(sb.from("learners").update({active:false,...(PRIV_OK?{left_on:todayStr()}:{})}).eq("id",l.id));DP.loaded=false;S.leave=null;S.view="list";await loadAll();render()}catch(e){fail(e)}};
   const gi=$("genai");if(gi)gi.onclick=async()=>{
     if(S.saving)return;S.saving=true;S.aiBusy=l.id;S.err="";rr();
     try{
@@ -1641,7 +1646,7 @@ function bindBackup(){
     if(BK.busy)return;BK.busy=true;BK.msg="Reading the records…";bkShow();
     try{
       const tables={},counts={};
-      for(const [t,ord] of BK_TABLES){BK.msg=`Reading ${t.replace(/_/g," ")}…`;bkShow();tables[t]=await bkRead(t,ord);counts[t]=tables[t].length}
+      for(const [t,ord] of BK_TABLES.concat(PRIV_OK?[["matan_settings",["key"]],["erasure_log",["id"]]]:[])){BK.msg=`Reading ${t.replace(/_/g," ")}…`;bkShow();tables[t]=await bkRead(t,ord);counts[t]=tables[t].length}
       BK.msg="Locking the file…";bkShow();
       const made=new Date().toISOString(),enc=new TextEncoder();
       const plain=enc.encode(JSON.stringify({format:"matan-backup",version:1,made_at:made,made_by:ME.name,tables}));
@@ -1659,6 +1664,132 @@ function bindBackup(){
     }catch(e){BK.err="The backup could not be made: "+((e&&e.message)||e)+". Nothing was saved. Please try again."}
     finally{BK.busy=false;BK.msg="";bkShow();const p1=$("bk_pw");if(p1)p1.value=""}
   };
+}
+
+/* ---------- data protection (director) ---------- */
+// Kenya Data Protection Act 2019: a guardian may ask for everything held about their child (s.26), and records are kept
+// no longer than needed (s.39, s.40). Needs migration 12. Deleting is one locked step in the database
+// (matan_erase_learner), for children already marked as left, and leaves a note without the child's name.
+const DP={loaded:false,left:[],log:[],busy:"",msg:"",err:"",del:null};
+const leftDue=l=>{if(!RET||!l.left_on)return null;const d=new Date(l.left_on+"T00:00:00");d.setFullYear(d.getFullYear()+RET);return d};
+const isDue=l=>{const d=leftDue(l);return !!d&&d<=new Date()};
+async function loadDP(){
+  DP.left=await run(sb.from("learners").select("id,full_name,class_id,joined_on,left_on").eq("active",false).order("full_name"));
+  DP.log=await run(sb.from("erasure_log").select("erased_at,erased_by,class_name,reason,records_deleted").order("erased_at",{ascending:false}).limit(10));
+  DP.loaded=true;
+}
+// Everything held about one child, as one readable file to print or give to the guardian.
+const XT=[["learners","The child"],["guardians","Guardians"],["learner_consents","Consents"],["attendance","Attendance"],["assessment_records","Assessment scores"],
+  ["check_records","Small checks"],["assessment_notes","Assessment notes"],["score_reviews","Score reviews"],["report_comments","Report card comments"],
+  ["teacher_notes","Teacher notes"],["follow_up_actions","Follow-up actions"],["learner_support_profiles","Support plan"],["learner_needs","Support needs"],
+  ["learner_accommodations","Accommodations"],["learner_goals","Support goals"],["goal_progress","Progress on goals"],["learner_tiers","Support tier"],
+  ["learner_reports","Doctor's report"],["learner_health_notes","Health note"],["learner_questions","Individual questions"],
+  ["learner_question_records","Answers to individual questions"],["ai_insights","AI summaries"],["parent_messages","Messages to parents"],["audit_log","Record of staff actions"]];
+function xVal(k,v,cls){
+  if(v===null||v===undefined||v==="")return "—";
+  if(typeof v==="boolean")return v?"Yes":"No";
+  if(/(_by|^staff_id|^rater_id|^owner_id)$/.test(k))return STAFF[v]||"A staff member";
+  if(k==="term_id")return TERMID[v]||String(v);
+  if(k==="competency_id")return (COMP[v]||{}).code||String(v);
+  if(k==="class_id")return CLASSID[v]||String(v);
+  if(k==="area_id"||k==="area_index"){const i=k==="area_id"?AREAIDX[v]:v;return ((AR(cls)||[])[i]||{}).full||String(v)}
+  if(typeof v==="object")return JSON.stringify(v,null,1);
+  if(/^\d{4}-\d\d-\d\dT/.test(v))return new Date(v).toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  return String(v);
+}
+const xHide=k=>k==="id"||k==="learner_id"||k==="revision_of"||k==="photo_url"||(/_id$/.test(k)&&!/^(staff_id|rater_id|owner_id|term_id|competency_id|class_id|area_id)$/.test(k));
+async function exportLearner(id){
+  if(DP.busy)return;DP.busy=id;DP.err="";DP.msg="";rr();
+  try{
+    const [me]=await run(sb.from("learners").select("*").eq("id",id));if(!me)throw new Error("This child was not found.");
+    const cls=CLASSID[me.class_id],secs=[];let total=0;
+    for(const [t,title] of XT){
+      let rows;
+      try{
+        if(t==="learners")rows=[me];
+        else if(t==="goal_progress"){const g=secs.find(x=>x.t==="learner_goals");const ids=g?g.rows.map(r=>r.id):[];rows=ids.length?await run(sb.from(t).select("*").in("goal_id",ids).range(0,4999)):[]}
+        else rows=await run(sb.from(t).select("*").eq("learner_id",id).range(0,4999));
+      }catch(e){continue}  // a table from a migration that has not been run
+      secs.push({t,title,rows});total+=t==="learners"?0:rows.length;
+    }
+    const name=me.full_name,made=new Date();
+    const table=x=>{const cols=[...new Set(x.rows.flatMap(r=>Object.keys(r)))].filter(k=>!xHide(k));
+      return `<table><thead><tr>${cols.map(c=>`<th>${esc(c.replace(/_/g," ").replace(/^./,m=>m.toUpperCase()))}</th>`).join("")}</tr></thead><tbody>${x.rows.map(r=>`<tr>${cols.map(c=>`<td>${esc(xVal(c,r[c],cls))}</td>`).join("")}</tr>`).join("")}</tbody></table>`};
+    const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Records held about ${esc(name)}</title>
+<style>body{font:14px/1.45 system-ui,sans-serif;color:#1a203a;max-width:1000px;margin:24px auto;padding:0 16px}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:26px 0 6px;color:#6a171a}
+.meta{color:#555;margin:0 0 14px}.box{border:1px solid #ccc;border-radius:8px;padding:10px 14px;background:#faf7f0}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border:1px solid #ddd;padding:4px 6px;text-align:left;vertical-align:top;white-space:pre-wrap}th{background:#f1ede4}.none{color:#777}@media print{h2{break-after:avoid}tr{break-inside:avoid}}</style></head><body>
+<p class="meta">${esc(SCH.name)} · ${esc(SCH.address)} · ${esc(SCH.phone)}</p>
+<h1>Records held about ${esc(name)}</h1>
+<p class="meta">Class ${esc(cls||"—")} · prepared ${esc(made.toLocaleString("en-GB",{day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"}))} by ${esc(ME.name)}${DEMO?" · <b>DEMO: made-up child</b>":""}</p>
+<div class="box"><p style="margin:0 0 6px">This is every record the school’s learner system (Matan EDU) holds about ${esc(name)}: ${total} record${total===1?"":"s"} in ${secs.length-1} kinds. It was prepared for the child’s guardian, who has the right to see it under the Kenya Data Protection Act 2019 (section 26).</p>
+<p style="margin:0 0 6px">The records are stored by Supabase (in the European Union) and the website runs on Vercel. When AI drafts were made, Google Gemini received the child’s scores and need types <b>without</b> names, phone numbers or ID numbers, and only with the guardian’s consent. A teacher checks every AI draft.</p>
+<p style="margin:0">To correct anything or ask for records to be deleted, speak to the director.</p></div>
+${secs.map(x=>`<h2>${esc(x.title)} <span class="none">(${x.rows.length})</span></h2>${x.rows.length?`<div class="scroll">${table(x)}</div>`:`<p class="none">None held.</p>`}`).join("")}
+<p class="meta" style="margin-top:30px">This document contains personal and health information about a child. Keep it private, give it only to the child’s guardian, and do not send it by WhatsApp or email.</p>
+</body></html>`;
+    const fname=`matan-records-${name.toLowerCase().replace(/[^a-z0-9]+/g,"-")}-${todayStr()}.html`,url=URL.createObjectURL(new Blob([html],{type:"text/html"}));
+    const a=document.createElement("a");a.href=url;a.download=fname;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    try{await run(sb.from("audit_log").insert({staff_id:ME.id,action:"export_all_records",learner_id:id}))}catch(e){}
+    DP.msg=`Saved ${fname} (${total} records). Open it to read or print it, give it only to the guardian, then delete it from this device.`;
+  }catch(e){DP.err="The records could not be downloaded: "+((e&&e.message)||e)}
+  finally{DP.busy=""}
+}
+function privacyPanel(){
+  if(!isHead())return "";
+  if(!PRIV_OK)return `<div class="panel" id="dp"><h2>Data protection</h2><div class="note watch">Run <b>SQL/Migration 12 data protection</b> in Supabase to turn on: downloading everything about a child, deleting a child's records, and a rule for how long records are kept.</div></div>`;
+  if(!DP.loaded)return `<div class="panel" id="dp"><h2>Data protection</h2><p class="muted">Loading…</p></div>`;
+  const today=new Date(),opt=v=>`<option value="${v}" ${RET===v?"selected":""}>${v} year${v===1?"":"s"}</option>`;
+  const rows=DP.left.map(l=>{const due=leftDue(l),first=l.full_name.split(" ")[0];
+    const st=!l.left_on?'<span class="muted">Date left not recorded</span>':!RET?'<span class="muted">No rule yet</span>':isDue(l)?'<span class="tag warn">Due for deletion</span>':`<span class="muted">Keep until ${esc(fmtDate(due))}</span>`;
+    const conf=DP.del===l.id?`<tr><td colspan="5"><div class="note watch" style="margin:0">
+      <p style="margin:0 0 6px"><b>Delete every record about ${esc(l.full_name)} for good?</b> Scores, attendance, notes, support plan, health notes, doctor's report, consents and messages are all deleted. This cannot be undone, and later backups will not have them. If the guardian may want a copy, download it first.</p>
+      <p style="margin:0 0 6px"><label class="muted">Reason<br><select id="dp_reason"><option>The time for keeping records has ended</option><option>The guardian asked for deletion</option><option>Added by mistake</option><option>Other</option></select></label></p>
+      <p style="margin:0 0 6px"><label class="muted">Type <b>${esc(first)}</b> to confirm<br><input type="text" id="dp_conf" autocomplete="off" style="max-width:220px"></label></p>
+      <button class="primary" id="dp_go" data-first="${esc(first)}" style="margin-top:0;background:#b3261e" disabled>Delete for good</button> <button class="ghost" id="dp_cancel">Cancel</button></div></td></tr>`:"";
+    return `<tr><td><b>${esc(l.full_name)}</b></td><td>${esc(CLASSID[l.class_id]||"")}</td><td>${l.left_on?esc(fmtDate(l.left_on+"T00:00:00")):"—"}</td><td>${st}</td>
+      <td style="white-space:nowrap"><button class="ghost" data-dpx="${l.id}" ${DP.busy?"disabled":""}>${DP.busy===l.id?"Preparing…":"Download records"}</button> <button class="ghost" data-dpback="${l.id}">Bring back</button> <button class="ghost" data-dpdel="${l.id}">Delete records…</button></td></tr>${conf}`}).join("");
+  return `<div class="panel" id="dp"><h2>Data protection</h2>
+  <p class="muted" style="margin-top:0">Under the Kenya Data Protection Act 2019, a guardian may ask to see everything the school holds about their child, and records should not be kept longer than needed. To download the records of a child who is still at Matan, open their page and use “Download everything”.</p>
+  <h3 style="margin:14px 0 6px">How long records are kept</h3>
+  <p style="margin:0">Keep a child’s records for <select id="dp_ret"><option value="" ${RET===null?"selected":""}>not decided yet</option>${[1,2,3,5,7].map(opt).join("")}</select> after they leave. <button class="ghost" id="dp_retsave">Save</button></p>
+  <p class="muted" style="margin:6px 0 0">Decide this with your advisor. Nothing is ever deleted by itself: the Overview tells you when a child’s time is up, and you decide.</p>
+  <h3 style="margin:18px 0 6px">Children who have left (${DP.left.length})</h3>
+  ${DP.left.length?`<div class="scroll"><table><thead><tr><th>Child</th><th>Class</th><th>Left</th><th>Records</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:`<p class="muted">No child has been marked as left. Use “Mark as left school” on a child’s page.</p>`}
+  ${DP.msg?`<div class="note good" role="status">${esc(DP.msg)}</div>`:""}${DP.err?`<div class="note watch" role="alert">${esc(DP.err)}</div>`:""}
+  <h3 style="margin:18px 0 6px">Records deleted</h3>
+  ${DP.log.length?`<ul style="margin:0;padding-left:18px">${DP.log.map(x=>{const n=Object.values(x.records_deleted||{}).reduce((a,b)=>a+(+b||0),0);
+    return `<li>${esc(fmtDate(x.erased_at))}: a ${esc(x.class_name||"")} child, ${n} record${n===1?"":"s"}. ${esc(x.reason)}${x.erased_by?" · "+esc(STAFF[x.erased_by]||""):""}</li>`}).join("")}</ul>
+    <p class="muted" style="margin:6px 0 0">This list keeps no names, so it can show that records were deleted without keeping them.</p>`:`<p class="muted" style="margin:0">None yet.</p>`}</div>`;
+}
+function dpShow(){const p=$("dp");if(p){p.outerHTML=privacyPanel();bindPrivacy()}}
+function bindPrivacy(){
+  if(!isHead()||!PRIV_OK)return;
+  if(!DP.loaded&&!S.dpLoading&&!GAVE.dp){S.dpLoading=true;loadDP().then(()=>{S.dpLoading=false;dpShow()}).catch(e=>{S.dpLoading=false;GAVE.dp=1;DP.err=(e&&e.message)||String(e);DP.loaded=true;dpShow()});return}
+  const rs=$("dp_retsave");if(rs)rs.onclick=async()=>{
+    const v=$("dp_ret").value,val=v===""?null:+v;DP.err="";DP.msg="";
+    try{if(val===null)await run(sb.from("matan_settings").delete().eq("key","retention_years"));
+      else await run(sb.from("matan_settings").upsert({key:"retention_years",value:val,updated_by:ME.id,updated_at:new Date().toISOString()},{onConflict:"key"}));
+      RET=val;OV.loaded=false;DP.msg=val===null?"The rule was removed.":`Saved: records are kept for ${val} year${val===1?"":"s"} after a child leaves.`}catch(e){DP.err=(e&&e.message)||String(e)}
+    dpShow()};
+  document.querySelectorAll("[data-dpx]").forEach(b=>b.onclick=()=>exportLearner(b.dataset.dpx).then(dpShow));
+  document.querySelectorAll("[data-dpback]").forEach(b=>b.onclick=async()=>{
+    const l=DP.left.find(x=>x.id===b.dataset.dpback);if(!l||!confirm(`Bring ${l.full_name} back to the class lists?`))return;
+    try{await run(sb.from("learners").update({active:true,left_on:null}).eq("id",l.id));DP.loaded=false;OV.loaded=false;await loadAll();render()}catch(e){fail(e)}});
+  document.querySelectorAll("[data-dpdel]").forEach(b=>b.onclick=()=>{DP.del=DP.del===b.dataset.dpdel?null:b.dataset.dpdel;DP.msg="";DP.err="";dpShow()});
+  const cc=$("dp_cancel");if(cc)cc.onclick=()=>{DP.del=null;dpShow()};
+  const ci=$("dp_conf"),go=$("dp_go");
+  if(ci&&go)ci.oninput=()=>{go.disabled=ci.value.trim().toLowerCase()!==go.dataset.first.toLowerCase()};
+  if(go)go.onclick=async()=>{
+    const l=DP.left.find(x=>x.id===DP.del);if(!l||go.disabled)return;
+    go.disabled=true;go.textContent="Deleting…";
+    try{
+      const {data,error}=await sb.rpc("matan_erase_learner",{p_learner:l.id,p_reason:$("dp_reason").value});if(error)throw error;
+      const n=Object.values(data||{}).reduce((a,b)=>a+(+b||0),0);
+      DP.del=null;DP.loaded=false;OV.loaded=false;DP.msg=`Deleted ${n} record${n===1?"":"s"} about ${l.full_name}. Only a note without the name is kept.`;
+      await loadDP();
+    }catch(e){DP.err="Nothing was deleted: "+((e&&e.message)||e)}
+    dpShow()};
 }
 
 /* ---------- staff (director) ---------- */
@@ -1698,10 +1829,10 @@ function staffView(){
    <button class="primary" id="s_add">Add staff member</button> <span class="muted">Class: the class this person teaches, if any. The director and senior teacher see every class either way.</span></div>
   <div class="panel"><h2>Staff</h2>${!SD.loaded?'<p class="muted">Loading…</p>':`<div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Class</th><th></th></tr></thead><tbody>
    ${SD.rows.map(r=>`<tr><td><b>${esc(r.name)}</b>${r.id===ME.id?' <span class="muted">(you)</span>':""}${r.phone?`<br><span class="muted">${esc(r.phone)}</span>`:""}</td><td>${roleSel(r.id,r.role,r.id===ME.id)}</td><td>${clsSel(r.id,clsOf(r.id))}</td>
-    <td><button class="ghost" data-ssave="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="save"?"Saving…":"Save"}</button> <button class="ghost" data-spw="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="pw"?"Making…":"New password"}</button>${staffRowNote(r)}</td></tr>`).join("")}</tbody></table></div>`}</div>`+backupPanel();
+    <td><button class="ghost" data-ssave="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="save"?"Saving…":"Save"}</button> <button class="ghost" data-spw="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="pw"?"Making…":"New password"}</button>${staffRowNote(r)}</td></tr>`).join("")}</tbody></table></div>`}</div>`+privacyPanel()+backupPanel();
 }
 function bindStaff(){
-  bindBackup();
+  bindBackup();bindPrivacy();
   const keep=()=>{const g=id=>($(id)||{}).value||"";SD.add={name:g("s_name"),email:g("s_email"),phone:g("s_phone"),role:g("s_role")||"teacher",cls:g("s_cls"),pw:g("s_pw")}};
   ["s_name","s_email","s_phone","s_role","s_cls","s_pw"].forEach(id=>{const e=$(id);if(e)e.onchange=keep});
   const cd=$("creddone");if(cd)cd.onclick=()=>{SD.cred=null;render()};
@@ -2207,8 +2338,9 @@ async function loadOverview(){
     opt(run(sb.from("attendance").select("learner_id,present").eq("day",d).range(0,4999))),
     ATX_OK?opt(run(sb.from("staff_attendance").select("staff_id,status").eq("day",d))):Promise.resolve([]),
     CHK_OK&&CURID?opt(fetchAll("report_comments","learner_id,teacher_comment,head_comment,term_id","learner_id")):Promise.resolve([])]);
+  const left=PRIV_OK&&isHead()?await opt(run(sb.from("learners").select("id,left_on").eq("active",false))):[];
   await ensureCurr();
-  Object.assign(OV,{loaded:true,day:d,att,staff:st,rc:rc.filter(r=>r.term_id===CURID)});
+  Object.assign(OV,{loaded:true,day:d,att,staff:st,rc:rc.filter(r=>r.term_id===CURID),left});
 }
 // Why a child is on the "keep an eye on" list, in plain words.
 function watchWhy(l){
@@ -2238,6 +2370,9 @@ function homeView(){
   if(AI_OK&&aiPend)todo.push([`${aiPend} AI suggestion${aiPend===1?"":"s"} (goals or questions) waiting for a teacher to approve.`,go(isHead()?"teach":"list","See which")]);
   if(TIER_OK){const nt=L.filter(l=>!tierSet(l)).length;if(nt)todo.push([`${nt} learner${nt===1?" has":"s have"} no confirmed support tier.`,go("list","Learners")])}
   if(SUP_OK&&AI_OK&&MONTH_OK){const mt=monthTodo().length;if(mt)todo.push([`${mt} child${mt===1?" has":"ren have"} no plan for ${esc(monthName())} yet. They are made automatically after sign-in.`,go("list","Learners")])}
+  if(PRIV_OK&&isHead()){
+    if(RET===null)todo.push(["Decide how long a child’s records are kept after they leave (Kenya Data Protection Act). Nothing is deleted by itself.",go("staff","Set it")]);
+    else{const due=(OV.left||[]).filter(isDue).length;if(due)todo.push([`${due} child${due===1?"":"ren"} who left Matan more than ${RET} year${RET===1?"":"s"} ago: their records are due for deletion.`,go("staff","Review")])}}
   if(isHead()&&!DEMO&&backupDue())todo.push([lastBackup()?`The last data backup on this computer was ${esc(fmtDate(lastBackup()))}. Download a new one (at least monthly).`:"No data backup has been downloaded on this computer yet. Supabase’s free plan keeps none.",go("staff","Staff page")]);
   const notDone=L.filter(l=>!done(l)).length;if(CUR&&notDone)todo.push([`${notDone} of ${L.length} learners are not fully assessed for ${esc(CUR)} yet.`,go("queue","Assessment")]);
 
@@ -2308,7 +2443,7 @@ function render(){
   const tabs=(isAdmin()?[["home","Overview"]]:[]).concat([["list","Learners"],["queue","Assessment"],["att","Attendance"],["cov","Curriculum"],["rep","Report cards"],["par","Parents"],["bank","Question bank"+(pend?` (${pend} to approve)`:"")]]).concat(isAdmin()?[["add","Add learners"]]:[]).concat(isHead()?[["teach","Teaching insights"],["staff","Staff"]]:[]);
   const cur=S.view==="profile"?"list":S.view==="assess"||S.view==="check"?"queue":S.view;
   $("nav").innerHTML=tabs.map(t=>`<button data-t="${t[0]}" ${cur===t[0]?'aria-current="page"':''}>${t[1]}</button>`).join("");
-  $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
+  $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.pmsg=null;DP.msg="";DP.err="";DP.del=null;if(b.dataset.t==="staff")DP.loaded=false;S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
   applyPrefs();
   const err=S.err?`<div class="note watch" role="alert">${esc(S.err)} <button class="ghost" id="dismiss" style="padding:2px 10px;font-size:.8rem">Dismiss</button></div>`:"";
   m.innerHTML=err+(S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());

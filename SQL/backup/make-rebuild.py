@@ -50,6 +50,9 @@ cur = m8[m8.index("insert into curriculum_items"):].strip().rstrip(";") + "\non 
 # The PDF bucket and each sub-strand's page number come from migration 11 (safe to run again, so it is copied in whole).
 m11p = os.path.join(root, "SQL", "Migration 11 curriculum PDFs")
 m11 = open(m11p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m11p) else ""
+# Data protection (migration 12) is also safe to run again, so it is copied in whole too.
+m12p = os.path.join(root, "SQL", "Migration 12 data protection")
+m12 = open(m12p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m12p) else ""
 
 out = [
     "-- 0-rebuild-from-empty.sql: rebuilds the whole Matan database in a NEW, EMPTY Supabase project.",
@@ -98,6 +101,7 @@ out = [
     cur,
     "",
     *(["-- 11b. curriculum design PDFs and page numbers (from migration 11). Upload PG.pdf, PP1.pdf and PP2.pdf to the curriculum bucket afterwards.", m11, ""] if m11 else []),
+    *(["-- 11c. data protection: date left, settings, erasure log and the delete function (from migration 12)", m12, ""] if m12 else []),
     "-- 12. new ids carry on after the copied ones",
     *[f"select setval('public.{s}', greatest(1, (select coalesce(max({c}), 1) from public.{t})));" for t, c, s in seqs],
     "",
