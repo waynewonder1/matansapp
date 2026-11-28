@@ -1685,6 +1685,95 @@ $$;
 revoke all on function public.matan_erase_learner(uuid, text) from public, anon;
 grant execute on function public.matan_erase_learner(uuid, text) to authenticated;
 
+-- 11d. only the director or senior teacher unticks the curriculum; staff QR sign-in and sign-out (from migration 13)
+-- Migration 13: stricter curriculum ticks, and staff sign-in / sign-out with a QR code.
+-- Run once in the Supabase SQL Editor, AFTER migration 12 (it uses the settings table from 12). Safe to run again.
+--
+-- 1. Curriculum: any staff member can tick a sub-strand as taught, but only the director or the senior teacher
+--    can untick one (the database refuses it for anyone else, not only the app).
+-- 2. The teacher register gets a sign-out time.
+-- 3. A secret that only the director and the senior teacher can read. The office screen uses it to draw a QR code
+--    that changes every minute; matan_clock() checks the code, so a photo of an old QR code is useless.
+-- 4. matan_clock(code): a staff member's phone sends the code it scanned. The first scan of the day signs them in
+--    (Present, or Late after the time the director sets), a later scan signs them out.
+
+-- 1. only the director or senior teacher can untick
+drop policy if exists cur_cov_del on public.curriculum_coverage;
+create policy cur_cov_del on public.curriculum_coverage as permissive for delete to authenticated
+  using ((select public.matan_is_admin()));
+
+-- 2. sign-out time
+alter table public.staff_attendance add column if not exists time_out text;
+
+-- 3. the QR secret (one row), readable only by the director and the senior teacher
+create table if not exists public.matan_secrets (
+  key text primary key,
+  value text not null
+);
+alter table public.matan_secrets enable row level security;
+drop policy if exists admin_reads_secrets on public.matan_secrets;
+create policy admin_reads_secrets on public.matan_secrets for select to authenticated
+  using ((select public.matan_is_admin()));
+insert into public.matan_secrets (key, value)
+values ('clock_secret', encode(extensions.gen_random_bytes(24), 'hex'))
+on conflict (key) do nothing;
+
+-- 4. sign in or out with a scanned code
+create or replace function public.matan_clock(p_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me uuid := auth.uid();
+  sec text;
+  win bigint := floor(extract(epoch from now()) / 60);
+  ok boolean := false;
+  i int;
+  local timestamp := now() at time zone 'Africa/Nairobi';
+  today date := local::date;
+  hhmm text := to_char(local, 'HH24:MI');
+  late_after text;
+  r record;
+  st text;
+begin
+  if me is null or not exists (select 1 from staff where id = me) then
+    raise exception 'Sign in to Matan EDU with your own staff login first.';
+  end if;
+  select value into sec from matan_secrets where key = 'clock_secret';
+  -- the code shown on the screen in this minute or the two before (allows for a slow scan or a clock a little off)
+  for i in -2..1 loop
+    if left(encode(extensions.hmac((win + i)::text, sec, 'sha256'), 'hex'), 10) = lower(trim(p_code)) then ok := true; end if;
+  end loop;
+  if not ok then
+    raise exception 'This QR code has expired. Scan the code on the office screen again.';
+  end if;
+
+  select coalesce((select value #>> '{}' from matan_settings where key = 'staff_late_after'), '07:30') into late_after;
+  select * into r from staff_attendance where staff_id = me and day = today;
+
+  if not found or r.time_in is null then
+    st := case when hhmm > late_after then 'late' else 'present' end;
+    insert into staff_attendance (staff_id, day, status, time_in, marked_by)
+    values (me, today, st, hhmm, me)
+    on conflict (staff_id, day) do update set status = excluded.status, time_in = excluded.time_in, marked_by = excluded.marked_by;
+    return jsonb_build_object('action', 'in', 'time', hhmm, 'status', st, 'late_after', late_after);
+  end if;
+
+  -- scanned again within 30 minutes of signing in: most likely a double scan, so nothing changes
+  -- (a time typed by hand in another form, such as "7.30 am", is treated as long ago)
+  if r.time_out is null and r.time_in ~ '^\d{1,2}:\d{2}$' and (local - (today + r.time_in::time)) < interval '30 minutes' then
+    return jsonb_build_object('action', 'already_in', 'time', r.time_in, 'status', r.status);
+  end if;
+
+  update staff_attendance set time_out = hhmm where id = r.id;
+  return jsonb_build_object('action', 'out', 'time', hhmm, 'time_in', r.time_in, 'status', r.status);
+end;
+$$;
+revoke all on function public.matan_clock(text) from public, anon;
+grant execute on function public.matan_clock(text) to authenticated;
+
 -- 12. new ids carry on after the copied ones
 select setval('public.classes_id_seq', greatest(1, (select coalesce(max(id), 1) from public.classes)));
 select setval('public.learning_areas_id_seq', greatest(1, (select coalesce(max(id), 1) from public.learning_areas)));

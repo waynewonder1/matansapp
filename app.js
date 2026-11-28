@@ -45,7 +45,7 @@ const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Commu
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
 let SUP_OK=true,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
-let PRIV_OK=false,RET=null;  // migration 12 (data protection); RET: years records are kept after a child leaves
+let PRIV_OK=false,RET=null,CLOCK_OK=false,LATE="07:30";  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
 const PREF={size:0,hc:false};
@@ -167,7 +167,9 @@ async function probeSupport(){
   try{await run(sb.from("attendance").select("late,reason").limit(1));await run(sb.from("staff_attendance").select("id").limit(1));ATX_OK=true}catch(e){ATX_OK=false}
   PRIV_OK=false;RET=null;
   try{await run(sb.from("learners").select("left_on").limit(1));const st=await run(sb.from("matan_settings").select("key,value"));PRIV_OK=true;
-    const r=st.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null}catch(e){}
+    const r=st.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
+    const la=st.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30"}catch(e){}
+  CLOCK_OK=false;try{await run(sb.from("staff_attendance").select("time_out").limit(1));CLOCK_OK=true}catch(e){}
   if(SUP_OK){try{await run(sb.from("learner_questions").select("id").limit(1));await run(sb.from("learner_goals").select("source").limit(1));AI_OK=true}catch(e){}}
   TIER_OK=false;MONTH_OK=false;
   if(AI_OK){try{await run(sb.from("learner_tiers").select("learner_id").limit(1));await run(sb.from("learner_reports").select("learner_id").limit(1));await run(sb.from("learner_questions").select("month,sub_strand").limit(1));await run(sb.from("learner_goals").select("month").limit(1));TIER_OK=true;MONTH_OK=true}catch(e){}}
@@ -274,7 +276,7 @@ function obOverlayAtt(){
 }
 function obOverlayStaff(){
   obRows("staff_attendance").forEach(r=>{TA.hist=TA.hist.filter(h=>!(h.staff_id===r.staff_id&&h.day===r.day)).concat([r]);
-    if(r.day===TA.date)TA.rows[r.staff_id]={status:r.status,time_in:r.time_in||"",note:r.note||""}});
+    if(r.day===TA.date)TA.rows[r.staff_id]={status:r.status,time_in:r.time_in||"",time_out:r.time_out||"",note:r.note||""}});
 }
 function obOverlayScores(l){
   const rows=obRows("assessment_records").filter(r=>r.learner_id===l.id);if(!rows.length)return;
@@ -342,7 +344,7 @@ async function enter(user){
   await loadAll();
   if(navigator.onLine&&!DEMO)try{localStorage.setItem("matan_synced_at",new Date().toISOString())}catch(e){}
   offbar();setTimeout(obSync,1500);setTimeout(warmOffline,8000);
-  S.view=isAdmin()?"home":"list";OV.loaded=false;render();
+  S.view=isAdmin()?"home":"list";OV.loaded=false;if(pendingClock())await doClock();render();
   setTimeout(autoMonthly,4000);  // monthly plans start by themselves (see autoMonthly)
 }
 async function doLogin(){
@@ -368,6 +370,7 @@ function loginView(){
   </div>
   <div class="ps-form">
     <h3>Staff sign in</h3>
+    ${pendingClock()?`<div class="note tip">Sign in to finish signing in or out for today. If this takes more than 3 minutes, scan the office screen again.</div>`:""}
     ${S.err?`<div class="note watch">${esc(S.err)}</div>`:""}
     <p><label>Email<br><input type="email" id="em" autocomplete="username" style="width:100%"></label></p>
     <p><label>Password<br><input type="password" id="pw" autocomplete="current-password" style="width:100%"></label></p>
@@ -1382,7 +1385,8 @@ function learnerAttView(){
   const b=(l,v,label)=>`<button class="sm" style="min-width:84px" data-at="${l.id}" data-v="${v}" aria-pressed="${state(l.id)===v}">${label}</button>`;
   return `<p class="muted" style="margin-top:0">Mark who is at school each day. Add a reason when a child is absent. The attendance percentages on the learner pages come from these marks.</p>
   <div class="tools">${visCls().map(c=>`<button class="chip" data-c="${c}" aria-pressed="${AT.cls===c}">${c} · ${esc(TEACH[c]||"")}</button>`).join("")}
-   <label class="muted">Date <input type="date" id="atd" value="${AT.date}" max="${todayStr()}"></label></div>
+   <label class="muted">Date <input type="date" id="atd" value="${AT.date}" max="${todayStr()}"></label>
+   <label class="muted">Month <input type="month" id="atm" value="${AT.pm||todayStr().slice(0,7)}" max="${todayStr().slice(0,7)}"></label> <button class="ghost" id="atprint">Print month</button></div>
   ${!AT.loaded?'<p class="muted">Loading…</p>':`<div class="panel"><h2>${AT.cls} · ${esc(fmtDate(AT.date+"T00:00:00"))}</h2>
    <p class="muted">${pres} present${lt?` (${lt} late)`:""} · ${abs} absent · ${rows.length-marked} not marked</p>
    <p><button class="ghost" id="atall">Mark everyone present</button></p>
@@ -1399,8 +1403,8 @@ function learnerAttView(){
 const staffList=()=>STAFFROWS.slice().sort((a,b)=>a.name.localeCompare(b.name));
 async function loadStaffDay(){
   TA.rows={};TA.loaded=false;
-  const rows=await run(sb.from("staff_attendance").select("staff_id,day,status,time_in,note").gte("day",addDays(-SDAYS)).order("day").range(0,4999));
-  TA.hist=rows;rows.filter(r=>r.day===TA.date).forEach(r=>{TA.rows[r.staff_id]={status:r.status,time_in:r.time_in||"",note:r.note||""}});
+  const rows=await run(sb.from("staff_attendance").select("staff_id,day,status,time_in,note"+(CLOCK_OK?",time_out":"")).gte("day",addDays(-SDAYS)).order("day").range(0,4999));
+  TA.hist=rows;rows.filter(r=>r.day===TA.date).forEach(r=>{TA.rows[r.staff_id]={status:r.status,time_in:r.time_in||"",time_out:r.time_out||"",note:r.note||""}});
   obOverlayStaff();
   TA.loaded=true;
 }
@@ -1411,14 +1415,18 @@ function staffAttView(){
   const cls=id=>CLASSES.filter(c=>TEACHID[c]===id).join(", ");
   const b=(s,v)=>`<button class="sm" style="min-width:84px" data-sa="${s.id}" data-v="${v}" aria-pressed="${(TA.rows[s.id]||{}).status===v}" ${adm?"":"disabled"}>${STAT[v]}</button>`;
   return `<p class="muted" style="margin-top:0">${adm?"Record each teacher's day. A teacher sees only their own record.":"Your own attendance record."}</p>
-  <div class="tools"><label class="muted">Date <input type="date" id="sad" value="${TA.date}" max="${todayStr()}"></label></div>
+  <div class="tools"><label class="muted">Date <input type="date" id="sad" value="${TA.date}" max="${todayStr()}"></label>
+   ${adm&&CLOCK_OK?`<button class="ghost" id="kq_open">Open the sign-in QR screen</button>`:""}
+   <label class="muted">Month <input type="month" id="sam" value="${TA.pm||todayStr().slice(0,7)}" max="${todayStr().slice(0,7)}"></label> <button class="ghost" id="saprint">Print month</button></div>
+  ${CLOCK_OK?`<p class="muted" style="margin:-6px 0 12px">${adm?`Staff sign in and out by scanning the QR code on the office screen with their phone. Late after ${esc(LATE)}${isHead()?" (change it on the Staff page)":""}. You can still mark or correct anyone here.`:`Sign in when you arrive and sign out when you leave: scan the QR code on the office screen with your phone camera.`}</p>`:""}
   ${!TA.loaded?'<p class="muted">Loading…</p>':`<div class="panel"><h2>Teachers · ${esc(fmtDate(TA.date+"T00:00:00"))}</h2>
    ${adm?'<p><button class="ghost" id="saall">Mark everyone present</button></p>':""}
    ${list.length?list.map(s=>{const r=TA.rows[s.id]||{};return `<div class="areaRow"><span style="min-width:200px"><b>${esc(s.name)}</b><br><span class="muted">${esc(ROLEN[s.role]||"")}${cls(s.id)?" · "+cls(s.id):""}</span></span>
     <div class="pick">${["present","late","absent","leave"].map(v=>b(s,v)).join("")}</div>
     ${adm&&(r.status==="present"||r.status==="late")?`<label class="muted">Arrived <input type="text" size="6" placeholder="07:45" data-st="${s.id}" value="${esc(r.time_in||"")}"></label>`:""}
+    ${adm&&CLOCK_OK&&(r.status==="present"||r.status==="late")?`<label class="muted">Left <input type="text" size="6" placeholder="16:30" data-so="${s.id}" value="${esc(r.time_out||"")}"></label>`:""}
     ${adm&&r.status&&r.status!=="present"?`<label class="muted">Note <input type="text" size="18" data-sn="${s.id}" value="${esc(r.note||"")}"></label>`:""}
-    ${!adm&&r.status?`<span class="muted">${esc(STAT[r.status])}${r.time_in?" · "+esc(r.time_in):""}${r.note?" · "+esc(r.note):""}</span>`:""}</div>`}).join(""):'<p class="muted">No staff found.</p>'}
+    ${!adm&&r.status?`<span class="muted">${esc(STAT[r.status])}${r.time_in?" · in "+esc(r.time_in):""}${r.time_out?" · out "+esc(r.time_out):""}${r.note?" · "+esc(r.note):""}</span>`:""}</div>`}).join(""):'<p class="muted">No staff found.</p>'}
    ${adm?`<button class="primary" id="sasave">Save teacher attendance</button> `:""}<span class="toast" role="status">${esc(TA.msg)}</span></div>
   <div class="panel"><h2>Last ${SDAYS} days</h2><div class="scroll"><table><thead><tr><th>Teacher</th><th>Present</th><th>Late</th><th>Absent</th><th>On leave</th><th>Punctuality</th></tr></thead><tbody>
    ${list.map(s=>{const p=cnt(s.id,"present"),l=cnt(s.id,"late"),a=cnt(s.id,"absent"),v=cnt(s.id,"leave"),worry=l>=3||a>=3;
@@ -1434,9 +1442,13 @@ function bindAtt(){
     document.querySelectorAll("[data-sa]").forEach(b=>b.onclick=()=>{const id=b.dataset.sa,r=TA.rows[id]=TA.rows[id]||{time_in:"",note:""};r.status=b.dataset.v;TA.msg="";rr()});
     document.querySelectorAll("[data-st]").forEach(i=>i.onchange=()=>{(TA.rows[i.dataset.st]=TA.rows[i.dataset.st]||{}).time_in=i.value.trim()});
     document.querySelectorAll("[data-sn]").forEach(i=>i.onchange=()=>{(TA.rows[i.dataset.sn]=TA.rows[i.dataset.sn]||{}).note=i.value.trim()});
+    document.querySelectorAll("[data-so]").forEach(i=>i.onchange=()=>{(TA.rows[i.dataset.so]=TA.rows[i.dataset.so]||{}).time_out=i.value.trim()});
+    const ko=$("kq_open");if(ko)ko.onclick=()=>{S.view="kiosk";S.err="";render()};
+    const sm=$("sam");if(sm)sm.onchange=()=>{TA.pm=sm.value};
+    const sp=$("saprint");if(sp)sp.onclick=()=>printStaffMonth(($("sam")||{}).value||todayStr().slice(0,7));
     const all=$("saall");if(all)all.onclick=()=>{staffList().forEach(s=>{if(!TA.rows[s.id])TA.rows[s.id]={status:"present",time_in:"",note:""}});TA.msg="";rr()};
     const sv=$("sasave");if(sv)sv.onclick=async()=>{
-      const rows=Object.entries(TA.rows).filter(([,r])=>r.status).map(([id,r])=>({staff_id:id,day:TA.date,status:r.status,time_in:r.time_in||null,note:r.note||null,marked_by:ME.id}));
+      const rows=Object.entries(TA.rows).filter(([,r])=>r.status).map(([id,r])=>({staff_id:id,day:TA.date,status:r.status,time_in:r.time_in||null,...(CLOCK_OK?{time_out:r.time_out||null}:{}),note:r.note||null,marked_by:ME.id}));
       if(!rows.length){S.err="Mark at least one teacher first.";render();return}
       if(S.saving)return;S.saving=true;
       try{const kept=await saveOrQueue({table:"staff_attendance",op:"upsert",conflict:"staff_id,day",rows,label:`Teacher register, ${fmtDate(TA.date+"T00:00:00")}`});
@@ -1447,6 +1459,8 @@ function bindAtt(){
   }
   document.querySelectorAll(".chip").forEach(b=>b.onclick=async()=>{AT.cls=b.dataset.c;AT.msg="";try{await loadDay()}catch(e){return fail(e)}render()});
   $("atd").onchange=async e=>{AT.date=e.target.value||todayStr();AT.msg="";try{await loadDay()}catch(er){return fail(er)}render()};
+  const am=$("atm");if(am)am.onchange=()=>{AT.pm=am.value};
+  const ap=$("atprint");if(ap)ap.onclick=()=>printClassMonth(AT.cls,($("atm")||{}).value||todayStr().slice(0,7));
   const all=$("atall");if(all)all.onclick=()=>{L.filter(l=>l.cls===AT.cls).forEach(l=>{AT.marks[l.id]=true;AT.late[l.id]=false});AT.msg="";rr()};
   document.querySelectorAll("[data-at]").forEach(b=>b.onclick=()=>{const id=b.dataset.at,v=b.dataset.v;AT.marks[id]=v!=="a";AT.late[id]=v==="l";if(v!=="a")AT.reason[id]="";AT.msg="";rr()});
   document.querySelectorAll("[data-rs]").forEach(x=>x.onchange=()=>{AT.reason[x.dataset.rs]=x.value});
@@ -1666,6 +1680,168 @@ function bindBackup(){
   };
 }
 
+/* ---------- staff sign-in with a QR code ---------- */
+// The office screen (signed in as the director or senior teacher) shows a QR code that changes every minute.
+// It is worked out from a secret only they can read (migration 13), so an old photo of it is useless.
+// A staff member scans it with their phone; the app opens with ?clock=code and matan_clock() signs them in or out.
+const KQ={timer:null,win:0,secret:"",list:[],listAt:0,err:""};
+const QR_LIB="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js";
+function loadScript(src){return new Promise((ok,no)=>{if(document.querySelector(`script[src="${src}"]`)&&window.qrcode)return ok();const x=document.createElement("script");x.src=src;x.onload=ok;x.onerror=()=>no(new Error("The QR code maker could not be loaded. Check the internet connection."));document.head.appendChild(x)})}
+async function clockCode(secret,win){
+  const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const sig=new Uint8Array(await crypto.subtle.sign("HMAC",k,new TextEncoder().encode(String(win))));
+  return [...sig].map(b=>b.toString(16).padStart(2,"0")).join("").slice(0,10);
+}
+function kioskView(){
+  return `<div class="kiosk"><div class="kq-main"><h1>Staff sign-in</h1><p class="kq-clock" id="kq_time"></p>
+   <div class="kq-qr" id="kq_qr"><p class="muted">Preparing the code…</p></div>
+   <p class="kq-help">Scan with your phone camera to <b>sign in</b> when you arrive and <b>sign out</b> when you leave.<br>The code changes every minute. Late after ${esc(LATE)}.</p>
+   <p id="kq_err" class="note watch" hidden></p><button class="ghost" id="kq_close">Close the sign-in screen</button></div>
+   <div class="kq-side"><h2>Today</h2><div id="kq_list"><p class="muted">Loading…</p></div></div></div>`;
+}
+async function kqList(){
+  const rows=await run(sb.from("staff_attendance").select("staff_id,status,time_in,time_out").eq("day",todayStr()));
+  KQ.list=rows;KQ.listAt=Date.now();
+  const el=$("kq_list");if(!el)return;
+  const by=Object.fromEntries(rows.map(r=>[r.staff_id,r]));
+  el.innerHTML=staffList().map(s=>{const r=by[s.id];return `<div class="kq-row"><b>${esc(s.name)}</b><span>${!r?'<span class="muted">Not in yet</span>':r.status==="absent"||r.status==="leave"?esc(STAT[r.status]):`${r.status==="late"?'<span class="tag warn">Late</span> ':""}in ${esc(r.time_in||"—")}${r.time_out?" · out "+esc(r.time_out):""}`}</span></div>`}).join("");
+}
+async function kqTick(){
+  if(S.view!=="kiosk"){clearInterval(KQ.timer);KQ.timer=null;return}
+  const t=$("kq_time");if(t)t.textContent=new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  try{
+    const win=Math.floor(Date.now()/60000);
+    if(win!==KQ.win||!$("kq_qr").querySelector("svg")){
+      const code=await clockCode(KQ.secret,win),u=new URL(location.href);
+      u.search=DEMO?"?demo&clock="+code:"?clock="+code;u.hash="";
+      const q=qrcode(0,"M");q.addData(u.href);q.make();
+      $("kq_qr").innerHTML=q.createSvgTag({cellSize:8,margin:2,scalable:true});KQ.win=win;
+    }
+    if(Date.now()-KQ.listAt>20000)await kqList();
+    const e=$("kq_err");if(e)e.hidden=true;
+  }catch(err){const e=$("kq_err");if(e){e.textContent=(err&&err.message)||String(err);e.hidden=false}}
+}
+async function bindKiosk(){
+  $("kq_close").onclick=()=>{clearInterval(KQ.timer);KQ.timer=null;S.view="att";S.attTab="staff";TA.loaded=false;render()};
+  if(!isAdmin()){S.view="att";return render()}
+  try{
+    await loadScript(QR_LIB);
+    if(!KQ.secret){const r=await run(sb.from("matan_secrets").select("value").eq("key","clock_secret").maybeSingle());if(!r||!r.value)throw new Error("The sign-in secret is missing: run SQL/Migration 13 in Supabase.");KQ.secret=r.value}
+    KQ.win=0;KQ.listAt=0;await kqTick();
+    if(!KQ.timer)KQ.timer=setInterval(kqTick,5000);
+  }catch(err){const e=$("kq_err");if(e){e.textContent=(err&&err.message)||String(err);e.hidden=false}}
+}
+// On the staff member's phone: the code from the address, kept for 3 minutes in case they have to sign in first.
+(()=>{try{const u=new URL(location.href),c=u.searchParams.get("clock");if(!c)return;
+  sessionStorage.setItem("matan_clock",JSON.stringify({c,at:Date.now()}));u.searchParams.delete("clock");
+  history.replaceState(null,"",u.pathname+(u.searchParams.toString()?"?"+u.searchParams.toString().replace(/=(&|$)/g,"$1"):"")+u.hash)}catch(e){}})();
+function pendingClock(){try{const v=JSON.parse(sessionStorage.getItem("matan_clock")||"null");if(!v)return null;if(Date.now()-v.at>180000){sessionStorage.removeItem("matan_clock");return null}return v}catch(e){return null}}
+async function doClock(){
+  const p=pendingClock();if(!p)return;
+  try{sessionStorage.removeItem("matan_clock")}catch(e){}
+  try{const {data,error}=await sb.rpc("matan_clock",{p_code:p.c});if(error)throw error;S.clk=data}
+  catch(e){S.clk={err:netErr(e)?"There is no internet, so you were not signed in or out. Connect, then scan the office screen again.":/matan_clock|function/i.test((e&&e.message)||"")&&!/expired|Sign in/i.test(e.message)?"QR sign-in is not set up yet: the director needs to run migration 13.":(e&&e.message)||String(e)}}
+  S.view="clock";
+}
+function clockView(){
+  const c=S.clk||{},first=(ME&&ME.name||"").replace(/^(Mr|Mrs|Ms|Miss|Dr|Mwalimu)\.?\s+/i,"").split(" ")[0];
+  const big=(icon,title,sub,cls)=>`<div class="panel clk ${cls}"><div class="clk-i" aria-hidden="true">${icon}</div><h2>${title}</h2><p>${sub}</p><button class="primary" id="clk_go">Continue to Matan EDU</button></div>`;
+  if(c.err)return big("!","Not recorded",esc(c.err),"bad");
+  if(c.action==="in")return big("&#10003;",`${new Date().getHours()<12?"Good morning":new Date().getHours()<17?"Good afternoon":"Good evening"}${first?", "+esc(first):""}`,`Signed in at <b>${esc(c.time)}</b>${c.status==="late"?` · <span class="tag warn">Late</span> (after ${esc(c.late_after||LATE)})`:" · on time"}.`,c.status==="late"?"late":"ok");
+  if(c.action==="out")return big("&#10003;",`Goodbye${first?", "+esc(first):""}`,`Signed out at <b>${esc(c.time)}</b>${c.time_in?` (in at ${esc(c.time_in)})`:""}. Have a good evening.`,"ok");
+  if(c.action==="already_in")return big("&#10003;","Already signed in",`You signed in at <b>${esc(c.time)}</b>. Scan again when you leave to sign out.`,"ok");
+  return big("?","Nothing to record","Scan the QR code on the office screen.","bad");
+}
+function bindClock(){const g=$("clk_go");if(g)g.onclick=()=>{S.clk=null;S.view=isAdmin()?"home":"list";render()}}
+// Staff page: when staff count as late, and the button for the office screen.
+function signinPanel(){
+  if(!isHead())return "";
+  if(!CLOCK_OK)return `<div class="panel"><h2>Staff sign-in (QR)</h2><div class="note watch">Run <b>SQL/Migration 13 strict curriculum and staff QR</b> in Supabase (after migration 12) to turn on QR sign-in and sign-out.</div></div>`;
+  return `<div class="panel" id="sgn"><h2>Staff sign-in (QR)</h2>
+  <p class="muted" style="margin-top:0">Open the sign-in screen on the office computer or a tablet and leave it on. Staff scan its QR code with their phone camera when they arrive and when they leave; each person must be signed in to Matan EDU on their own phone. The code changes every minute, so a photo of it does not work later. You can still mark or correct anyone in Attendance, Teachers.</p>
+  <p style="margin:0">Staff are late after <input type="time" id="sg_late" value="${esc(LATE)}"> ${PRIV_OK?`<button class="ghost" id="sg_save">Save</button>`:`<span class="muted">(needs migration 12 to change)</span>`} <span class="toast" role="status" id="sg_msg"></span></p>
+  <p><button class="primary" id="sg_open">Open the sign-in screen</button></p></div>`;
+}
+function bindSignin(){
+  const o=$("sg_open");if(o)o.onclick=()=>{S.view="kiosk";S.err="";render()};
+  const v=$("sg_save");if(v)v.onclick=async()=>{
+    const t=($("sg_late")||{}).value||"";if(!/^\d\d:\d\d$/.test(t)){$("sg_msg").textContent="Choose a time.";return}
+    try{await run(sb.from("matan_settings").upsert({key:"staff_late_after",value:t,updated_by:ME.id,updated_at:new Date().toISOString()},{onConflict:"key"}));LATE=t;$("sg_msg").textContent=`Saved: late after ${t}.`}
+    catch(e){$("sg_msg").textContent=(e&&e.message)||String(e)}};
+}
+
+/* ---------- printing registers, exam sheets and report cards ---------- */
+// Prints one sheet on its own (the rest of the app is hidden while printing), on A4 portrait or landscape.
+function printSheet(title,body,land,raw){
+  let el=$("printsheet");if(!el){el=document.createElement("div");el.id="printsheet";document.body.appendChild(el)}
+  const head=`<div class="sheet-h">${SCH.logo?`<img src="${esc(SCH.logo)}" alt="">`:""}<div><b>${esc(SCH.name)}</b><h1>${esc(title)}</h1><span>Printed ${esc(fmtDate(Date.now()))} by ${esc(ME.name)}${DEMO?" · DEMO: made-up children":""}</span></div></div>`;
+  el.innerHTML=raw?body:`<div class="sheet">${head}${body}</div>`;
+  let pg=$("pagesize");if(!pg){pg=document.createElement("style");pg.id="pagesize";document.head.appendChild(pg)}
+  pg.textContent=`@page{size:A4 ${land?"landscape":"portrait"};margin:10mm}`;
+  const old=document.title;document.title=title;document.body.classList.add("printing-sheet");
+  let done=false;const end=()=>{if(done)return;done=true;document.body.classList.remove("printing-sheet");el.innerHTML="";pg.textContent="";document.title=old};
+  addEventListener("afterprint",end,{once:true});setTimeout(end,120000);
+  setTimeout(()=>window.print(),50);
+}
+const monthDays=ym=>{const [y,m]=ym.split("-").map(Number),n=new Date(y,m,0).getDate();
+  return Array.from({length:n},(_,i)=>{const d=new Date(y,m-1,i+1);return {iso:`${ym}-${String(i+1).padStart(2,"0")}`,d:i+1,wd:d.getDay()}})};
+const ymName=ym=>new Date(ym+"-01T00:00:00").toLocaleDateString("en-GB",{month:"long",year:"numeric"});
+async function printClassMonth(c,ym){
+  try{
+    const ls=L.filter(l=>l.cls===c),days=monthDays(ym),from=days[0].iso,to=days[days.length-1].iso;
+    const rows=ls.length?await run(sb.from("attendance").select("learner_id,day,present"+(ATX_OK?",late":"")).in("learner_id",ls.map(l=>l.id)).gte("day",from).lte("day",to).range(0,9999)):[];
+    obRows("attendance").filter(r=>r.day>=from&&r.day<=to).forEach(r=>{const i=rows.findIndex(x=>x.learner_id===r.learner_id&&x.day===r.day);if(i>=0)rows[i]=r;else rows.push(r)});
+    const mark={};rows.forEach(r=>{mark[r.learner_id+"|"+r.day]=r.present?(r.late?"L":"✓"):"A"});
+    const show=days.filter(d=>(d.wd!==0&&d.wd!==6)||rows.some(r=>r.day===d.iso));
+    const body=`<table><thead><tr><th>Learner</th>${show.map(d=>`<th>${d.d}<br><small>${"SMTWTFS"[d.wd]}</small></th>`).join("")}<th>Present</th><th>Late</th><th>Absent</th><th>%</th></tr></thead><tbody>
+      ${ls.map(l=>{const v=show.map(d=>mark[l.id+"|"+d.iso]||""),p=v.filter(x=>x==="✓"||x==="L").length,lt=v.filter(x=>x==="L").length,a=v.filter(x=>x==="A").length;
+        return `<tr><td>${esc(l.name)}</td>${v.map(x=>`<td class="${x==="A"?"abs":""}">${x}</td>`).join("")}<td>${p}</td><td>${lt}</td><td>${a}</td><td>${p+a?Math.round(100*p/(p+a))+"%":"—"}</td></tr>`}).join("")}</tbody></table>
+      <p class="sheet-foot">✓ present · L late · A absent · blank: not marked. Class teacher: ${esc(TEACH[c]||"")}. Signed: ______________________ Date: ____________</p>`;
+    printSheet(`${c} attendance · ${ymName(ym)}`,body,true);
+  }catch(e){fail(e)}
+}
+async function printStaffMonth(ym){
+  try{
+    const days=monthDays(ym),from=days[0].iso,to=days[days.length-1].iso;
+    const rows=await run(sb.from("staff_attendance").select("staff_id,day,status,time_in,note"+(CLOCK_OK?",time_out":"")).gte("day",from).lte("day",to).order("day").range(0,9999));
+    const people=isAdmin()?staffList():staffList().filter(s=>s.id===ME.id),by={};rows.forEach(r=>{by[r.staff_id+"|"+r.day]=r});
+    const show=days.filter(d=>(d.wd!==0&&d.wd!==6)||rows.some(r=>r.day===d.iso));
+    const cellOf=r=>!r?"":r.status==="absent"?"Absent":r.status==="leave"?"Leave":`${r.status==="late"?"Late ":""}${r.time_in||"✓"}${r.time_out?"–"+r.time_out:""}`;
+    const tot=(id,st)=>rows.filter(r=>r.staff_id===id&&r.status===st).length;
+    const body=`<table><thead><tr><th>Day</th>${people.map(s=>`<th>${esc(s.name)}</th>`).join("")}</tr></thead><tbody>
+      ${show.map(d=>`<tr><td>${new Date(d.iso+"T00:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric"})}</td>${people.map(s=>{const r=by[s.id+"|"+d.iso];return `<td class="${r&&r.status==="absent"?"abs":r&&r.status==="late"?"late":""}">${esc(cellOf(r))}</td>`}).join("")}</tr>`).join("")}
+      <tr class="tot"><td>Present / late / absent / leave</td>${people.map(s=>`<td>${tot(s.id,"present")} / ${tot(s.id,"late")} / ${tot(s.id,"absent")} / ${tot(s.id,"leave")}</td>`).join("")}</tr></tbody></table>
+      <p class="sheet-foot">Times are sign-in–sign-out. ${CLOCK_OK?`Late after ${esc(LATE)}. `:""}Checked by: ______________________ Date: ____________</p>`;
+    printSheet(`Teacher register · ${ymName(ym)}`,body,people.length>5);
+  }catch(e){fail(e)}
+}
+function printExamSheet(c,label){
+  if(!label)return;
+  const ls=L.filter(l=>l.cls===c),A=AR(c);
+  const sc=l=>{const i=l.labels.indexOf(label);return i>=0?l.scores[i]:label===CUR?l.cur:null};
+  const rows=ls.map(l=>{const v=sc(l)||[null,null,null,null,null],nums=v.filter(x=>x!==null);return {l,v,avg:nums.length===5?avg(nums):null,part:nums.length&&nums.length<5}});
+  const colAvg=k=>{const x=rows.map(r=>r.v[k]).filter(v=>v!==null);return x.length?avg(x):null};
+  const lv=v=>v===null?"—":`${Number.isInteger(v)?v:f1(v)} <small>${kicd(v).c}</small>`;
+  const body=`<table><thead><tr><th>#</th><th>Learner</th>${A.map(a=>`<th>${esc(a.full)}</th>`).join("")}<th>Average</th><th>Level</th></tr></thead><tbody>
+    ${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.l.name)}${r.part?" <small>(not finished)</small>":""}</td>${r.v.map(v=>`<td>${lv(v)}</td>`).join("")}<td><b>${r.avg!==null?f1(r.avg):"—"}</b></td><td>${r.avg!==null?kicd(r.avg).c:"—"}</td></tr>`).join("")}
+    <tr class="tot"><td></td><td>Class average</td>${A.map(a=>`<td>${colAvg(a.k)!==null?f1(colAvg(a.k)):"—"}</td>`).join("")}<td>${(()=>{const x=rows.map(r=>r.avg).filter(v=>v!==null);return x.length?f1(avg(x)):"—"})()}</td><td></td></tr></tbody></table>
+    <p class="sheet-foot">End-of-term exam, scores 0 to 5 with KICD levels: EE Exceeds (4.5+), ME Meets (2.5–4.4), AE Approaches (1.5–2.4), BE Below (under 1.5).${label===CUR?" This term is still in progress.":""}</p>
+    <div class="sheet-sign"><span>Class teacher: ${esc(TEACH[c]||"")} ____________________</span><span>Director: ____________________</span><span>Date: ____________</span></div>`;
+  printSheet(`${c} exam results · ${label}`,body,true);
+}
+async function printAllCards(c,label){
+  if(!label||S.rpBusy)return;
+  const ls=L.filter(l=>l.cls===c&&l.labels.includes(label));if(!ls.length)return;
+  S.rpBusy=true;rr();
+  try{
+    const tid=termIdOf(label),need=[];
+    if(COV_OK&&!CIDONE)need.push(loadCurr());
+    ls.forEach(l=>{if(!RCN[l.id+"|"+tid])need.push(loadRC(l,tid));if(CHK_OK&&!l.chkLoaded)need.push(loadChecks(l))});
+    await Promise.all(need);
+    printSheet(`${c} report cards · ${label}`,ls.map(l=>rcCard(l,label,false)).join(""),false,true);
+  }catch(e){fail(e)}finally{S.rpBusy=false;rr()}
+}
+
 /* ---------- data protection (director) ---------- */
 // Kenya Data Protection Act 2019: a guardian may ask for everything held about their child (s.26), and records are kept
 // no longer than needed (s.39, s.40). Needs migration 12. Deleting is one locked step in the database
@@ -1829,10 +2005,10 @@ function staffView(){
    <button class="primary" id="s_add">Add staff member</button> <span class="muted">Class: the class this person teaches, if any. The director and senior teacher see every class either way.</span></div>
   <div class="panel"><h2>Staff</h2>${!SD.loaded?'<p class="muted">Loading…</p>':`<div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Class</th><th></th></tr></thead><tbody>
    ${SD.rows.map(r=>`<tr><td><b>${esc(r.name)}</b>${r.id===ME.id?' <span class="muted">(you)</span>':""}${r.phone?`<br><span class="muted">${esc(r.phone)}</span>`:""}</td><td>${roleSel(r.id,r.role,r.id===ME.id)}</td><td>${clsSel(r.id,clsOf(r.id))}</td>
-    <td><button class="ghost" data-ssave="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="save"?"Saving…":"Save"}</button> <button class="ghost" data-spw="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="pw"?"Making…":"New password"}</button>${staffRowNote(r)}</td></tr>`).join("")}</tbody></table></div>`}</div>`+privacyPanel()+backupPanel();
+    <td><button class="ghost" data-ssave="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="save"?"Saving…":"Save"}</button> <button class="ghost" data-spw="${r.id}" ${S.saving?"disabled":""}>${SD.row&&SD.row.id===r.id&&SD.row.busy==="pw"?"Making…":"New password"}</button>${staffRowNote(r)}</td></tr>`).join("")}</tbody></table></div>`}</div>`+signinPanel()+privacyPanel()+backupPanel();
 }
 function bindStaff(){
-  bindBackup();bindPrivacy();
+  bindBackup();bindPrivacy();bindSignin();
   const keep=()=>{const g=id=>($(id)||{}).value||"";SD.add={name:g("s_name"),email:g("s_email"),phone:g("s_phone"),role:g("s_role")||"teacher",cls:g("s_cls"),pw:g("s_pw")}};
   ["s_name","s_email","s_phone","s_role","s_cls","s_pw"].forEach(id=>{const e=$(id);if(e)e.onchange=keep});
   const cd=$("creddone");if(cd)cd.onclick=()=>{SD.cred=null;render()};
@@ -1963,8 +2139,9 @@ function covView(){
    <div class="bar" aria-hidden="true" style="margin:0 0 8px"><i style="width:${covPct(items)}%"></i></div>
    <p style="margin:0 0 10px"><b>${covPct(items)}%</b> taught <span class="muted">(${items.filter(i=>COVR[i.id]).length} of ${items.length} sub-strands)</span>
    ${can&&items.some(i=>!COVR[i.id])?` <button class="ghost" id="cov_all" style="margin-left:8px">Mark the whole area taught</button>`:""}</p>
+   ${can&&!isAdmin()?`<p class="muted" style="margin:-4px 0 10px">Ticks are final. If one was ticked by mistake, ask the director or the senior teacher to untick it.</p>`:""}
    ${!items.length?`<p class="muted">No sub-strands loaded for this area.</p>`:groups.map(g=>`${g.k?`<h3 style="margin:14px 0 4px;font-size:1rem">${esc(g.k)}</h3>`:""}
-    ${g.items.map(i=>{const v=COVR[i.id];return `<label class="acc" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-ci="${i.id}" ${v?"checked":""} ${can?"":"disabled"} aria-label="Taught: ${esc(i.name)}">
+    ${g.items.map(i=>{const v=COVR[i.id];return `<label class="acc" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-ci="${i.id}" ${v?"checked":""} ${can&&(!v||isAdmin())?"":"disabled"} aria-label="Taught: ${esc(i.name)}">
      <span style="flex:1"><b>${esc(i.code)}</b> ${esc(i.name)} <span class="muted">${i.lessons?i.lessons+" lessons":""}${i.term?" · planned Term "+i.term:""}</span>${i.pdf_page?" "+pdfBtn(c,i.pdf_page,"p. "+i.pdf_page,"Open the curriculum design at page "+i.pdf_page):""}
      ${v?`<br><span class="tag ok">Taught ${esc(fmtDate(v.taught_on+"T00:00:00"))}${v.term_id&&TERMID[v.term_id]?" · "+esc(TERMID[v.term_id]):""}${v.taught_by&&STAFF[v.taught_by]?" · "+esc(STAFF[v.taught_by]):""}</span>`:""}</span></label>`}).join("")}`).join("")}</div>${overview}`;
 }
@@ -1973,6 +2150,7 @@ function bindCov(){
   m.querySelectorAll("[data-cc]").forEach(b=>b.onclick=()=>{S.ccls=b.dataset.cc;S.carea=0;render()});
   m.querySelectorAll(".tab[data-a]").forEach(b=>b.onclick=()=>{S.carea=+b.dataset.a;rr()});
   m.querySelectorAll("[data-ci]").forEach(b=>b.onchange=async()=>{
+    if(!b.checked&&!isAdmin()){b.checked=true;return}  // only the director or senior teacher may untick (the database checks too)
     if(S.saving){b.checked=!b.checked;return}S.saving=true;const id=b.dataset.ci;
     try{
       if(b.checked)await run(sb.from("curriculum_coverage").insert({item_id:id,term_id:CURID||null,taught_by:ME.id,taught_on:todayStr()}));
@@ -2113,23 +2291,17 @@ async function loadRC(l,tid){
   const r=await run(sb.from("report_comments").select("teacher_comment,head_comment").eq("learner_id",l.id).eq("term_id",tid).maybeSingle());
   RCN[k]={t:(r&&r.teacher_comment)||"",h:(r&&r.head_comment)||"",loaded:true};
 }
-function repView(){
-  const vis=visCls();if(!vis.length)return `<p class="muted">You are not set as the teacher of a class yet.</p>`;
-  const c=vis.includes(S.rcls)?S.rcls:vis[0],ls=L.filter(l=>l.cls===c),l=ls.find(x=>x.id===S.rsel)||null;
-  const picker=`<div class="noprint"><p class="muted" style="margin-top:0">The termly report card is built from the end-of-term exam only. It shows scores, KICD levels, attendance and what was taught. It never shows support tiers, needs or health notes, so it is safe to print for parents.</p>
-  <div class="tools">${vis.map(x=>`<button class="chip" data-rc="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
-  <p><label class="muted">Learner<br><select id="rp_l"><option value="">Choose a learner</option>${ls.map(x=>`<option value="${x.id}" ${S.rsel===x.id?"selected":""}>${esc(x.name)}${has(x)?"":" (no term exam yet)"}</option>`).join("")}</select></label></p></div>`;
-  if(!l)return picker;
-  if(!has(l))return picker+`<div class="note tip">${esc(l.name)} has no end-of-term exam with all five areas scored yet, so there is no report card to show. Finish the ${esc(CUR)} end-of-term exam first.</div>`;
-  const labels=l.labels,label=labels.includes(S.rterm)?S.rterm:labels[labels.length-1],ix=labels.indexOf(label),sc=l.scores[ix],pv=ix>0?l.scores[ix-1]:null,tid=termIdOf(label);
-  const k=l.id+"|"+tid,rc=RCN[k];
+// One report card. "one" is the card shown on screen (its comments update while they are typed);
+// class printing makes one card per child.
+function rcCard(l,label,one){
+  const labels=l.labels,ix=labels.indexOf(label),sc=l.scores[ix],pv=ix>0?l.scores[ix-1]:null,tid=termIdOf(label);
+  const rc=RCN[l.id+"|"+tid];
   const ov=avg(sc),ok=kicd(ov),pov=pv?avg(pv):null;
   const taught=COV_OK&&CIDONE?CI.filter(i=>i.cls===l.cls&&COVR[i.id]&&COVR[i.id].term_id===tid):[];
   const total=COV_OK&&CIDONE?CI.filter(i=>i.cls===l.cls).length:0;
-  const edT=canEdit(l)&&CHK_OK,edH=isHead()&&CHK_OK,aiOk=edT&&(l.aic||hasAIConsent(l));
   const nChecks=(l.chk||[]).filter(b=>b.t===tid).length;
   const nextT=TERMS[TERMS.indexOf(label)+1]||"";
-  const card=`<div class="rcard" id="rcard"><div class="rc-h">${SCH.logo?`<img class="rc-logo" src="${esc(SCH.logo)}" alt="${esc(SCH.name)} logo">`:""}
+  return `<div class="rcard" ${one?'id="rcard"':""}><div class="rc-h">${SCH.logo?`<img class="rc-logo" src="${esc(SCH.logo)}" alt="${esc(SCH.name)} logo">`:""}
     <div class="rc-school"><h2>${esc(SCH.name)}</h2>${SCH.motto?`<p class="rc-motto">${esc(SCH.motto)}</p>`:""}
     <p class="rc-contact">${[SCH.address,SCH.phone,[SCH.email,SCH.web].filter(Boolean).join(" · ")].filter(Boolean).map(esc).join("<br>")}</p></div></div>
    <p class="rc-title">Termly Report Card · ${esc(label)}</p>${DEMO?`<p class="rc-demo">Sample report card · made-up child · not a real record</p>`:""}
@@ -2140,13 +2312,36 @@ function repView(){
    <p class="muted" style="font-size:.85rem">Scores come from the end-of-term exam. EE = Exceeds Expectations (4.5 and above), ME = Meets Expectations (2.5 to 4.4), AE = Approaches Expectations (1.5 to 2.4), BE = Below Expectations (under 1.5).</p>
    ${COV_OK&&CIDONE?`<h3>What we learned this term</h3>${taught.length?`<p>${taught.length} of ${total} sub-strands in the ${l.cls} curriculum were taught in ${esc(label)}.</p>${AR(l.cls).map(a=>{const t=taught.filter(i=>i.area===a.k);return t.length?`<p style="margin:2px 0"><b>${esc(a.n)}:</b> ${t.map(i=>esc(i.name)).join(", ")}</p>`:""}).join("")}`:`<p class="muted">No curriculum sub-strands were ticked as taught for this term.</p>`}`:""}
    ${nChecks?`<p class="muted" style="font-size:.85rem">${nChecks} small check${nChecks===1?"":"s"} were done this term. They help the teacher plan and are not part of the scores above.</p>`:""}
-   <h3>Class teacher’s comment</h3><p id="rc_t_out" class="rc-c">${rc&&rc.t?esc(rc.t):'<span class="muted">—</span>'}</p>
-   <h3>Director’s comment</h3><p id="rc_h_out" class="rc-c">${rc&&rc.h?esc(rc.h):'<span class="muted">—</span>'}</p>
+   <h3>Class teacher’s comment</h3><p ${one?'id="rc_t_out"':""} class="rc-c">${rc&&rc.t?esc(rc.t):'<span class="muted">—</span>'}</p>
+   <h3>Director’s comment</h3><p ${one?'id="rc_h_out"':""} class="rc-c">${rc&&rc.h?esc(rc.h):'<span class="muted">—</span>'}</p>
    <div class="sign">
     <div><div class="sl"></div><b>Class teacher</b><span class="muted who">${esc(TEACH[l.cls]&&TEACH[l.cls]!=="Not assigned"?TEACH[l.cls]:"")}</span><div class="sd">Date: ______________</div></div>
     <div><div class="sl"></div><b>Director</b><span class="muted who">${esc(STAFFHEAD()||"")}</span><div class="sd">Date: ______________</div></div>
     <div><div class="sl"></div><b>Parent or guardian</b><span class="muted who"></span><div class="sd">Date: ______________</div></div></div>
    <div class="rc-foot"><span>School stamp</span><span>${nextT?`Next term (${esc(nextT)}) begins: ______________`:"Next term begins: ______________"}</span><span>Printed ${fmtDate(Date.now())}</span></div></div>`;
+}
+function repView(){
+  const vis=visCls();if(!vis.length)return `<p class="muted">You are not set as the teacher of a class yet.</p>`;
+  const c=vis.includes(S.rcls)?S.rcls:vis[0],ls=L.filter(l=>l.cls===c),l=ls.find(x=>x.id===S.rsel)||null;
+  const picker=`<div class="noprint"><p class="muted" style="margin-top:0">The termly report card is built from the end-of-term exam only. It shows scores, KICD levels, attendance and what was taught. It never shows support tiers, needs or health notes, so it is safe to print for parents.</p>
+  <div class="tools">${vis.map(x=>`<button class="chip" data-rc="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
+  <p><label class="muted">Learner<br><select id="rp_l"><option value="">Choose a learner</option>${ls.map(x=>`<option value="${x.id}" ${S.rsel===x.id?"selected":""}>${esc(x.name)}${has(x)?"":" (no term exam yet)"}</option>`).join("")}</select></label></p>
+  ${(()=>{const ts=TERMS.filter(t=>ls.some(x=>x.labels.includes(t))),ct=ts.includes(S.rct)?S.rct:ts[ts.length-1];
+    return ts.length?`<div class="panel" style="margin:0 0 16px"><h2 style="margin-bottom:6px">Whole class</h2><p style="margin:0">
+     <label class="muted">Term <select id="rp_ct">${ts.slice().reverse().map(t=>`<option ${t===ct?"selected":""}>${esc(t)}</option>`).join("")}</select></label>
+     <button class="ghost" id="rp_sheet">Print exam results sheet</button> <button class="ghost" id="rp_all" ${S.rpBusy?"disabled":""}>${S.rpBusy?"Preparing…":`Print all report cards (${ls.filter(x=>x.labels.includes(ct)).length})`}</button></p>
+     <p class="muted" style="margin:6px 0 0">Each report card prints on its own A4 page. Save the comments first: what is saved is what prints.</p></div>`:""})()}</div>`;
+  if(!l)return picker;
+  if(!has(l))return picker+`<div class="note tip">${esc(l.name)} has no end-of-term exam with all five areas scored yet, so there is no report card to show. Finish the ${esc(CUR)} end-of-term exam first.</div>`;
+  const labels=l.labels,label=labels.includes(S.rterm)?S.rterm:labels[labels.length-1],ix=labels.indexOf(label),sc=l.scores[ix],pv=ix>0?l.scores[ix-1]:null,tid=termIdOf(label);
+  const k=l.id+"|"+tid,rc=RCN[k];
+  const ov=avg(sc),ok=kicd(ov),pov=pv?avg(pv):null;
+  const taught=COV_OK&&CIDONE?CI.filter(i=>i.cls===l.cls&&COVR[i.id]&&COVR[i.id].term_id===tid):[];
+  const total=COV_OK&&CIDONE?CI.filter(i=>i.cls===l.cls).length:0;
+  const edT=canEdit(l)&&CHK_OK,edH=isHead()&&CHK_OK,aiOk=edT&&(l.aic||hasAIConsent(l));
+  const nChecks=(l.chk||[]).filter(b=>b.t===tid).length;
+  const nextT=TERMS[TERMS.indexOf(label)+1]||"";
+  const card=rcCard(l,label,true);
   const edit=`<div class="panel noprint"><h2>Term and comments</h2>
    <p><label class="muted">Term<br><select id="rp_t">${labels.slice().reverse().map(x=>`<option ${x===label?"selected":""}>${esc(x)}</option>`).join("")}</select></label>
    <button class="primary" id="rp_print" style="margin:0 0 0 12px">Print or save as PDF</button></p>
@@ -2172,6 +2367,10 @@ async function ensureRep(){
 }
 function bindRep(){
   const m=$("main");
+  const ct=$("rp_ct");if(ct)ct.onchange=()=>{S.rct=ct.value;rr()};
+  const c0=()=>{const v=visCls();return v.includes(S.rcls)?S.rcls:v[0]};
+  const sh=$("rp_sheet");if(sh)sh.onclick=()=>printExamSheet(c0(),($("rp_ct")||{}).value);
+  const al=$("rp_all");if(al)al.onclick=()=>printAllCards(c0(),($("rp_ct")||{}).value);
   m.querySelectorAll("[data-rc]").forEach(b=>b.onclick=()=>{S.rcls=b.dataset.rc;S.rsel=null;S.rterm=null;render()});
   const pl=$("rp_l");if(pl)pl.onchange=()=>{S.rsel=pl.value||null;S.rterm=null;S.rmsg="";render()};
   const pt=$("rp_t");if(pt)pt.onchange=()=>{S.rterm=pt.value;S.rmsg="";render()};
@@ -2446,7 +2645,8 @@ function render(){
   $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.pmsg=null;DP.msg="";DP.err="";DP.del=null;if(b.dataset.t==="staff")DP.loaded=false;S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
   applyPrefs();
   const err=S.err?`<div class="note watch" role="alert">${esc(S.err)} <button class="ghost" id="dismiss" style="padding:2px 10px;font-size:.8rem">Dismiss</button></div>`:"";
-  m.innerHTML=err+(S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());
+  document.body.classList.toggle("kiosk-on",S.view==="kiosk");document.body.classList.toggle("clock-on",S.view==="clock");
+  m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());
   const dm=$("dismiss");if(dm)dm.onclick=()=>{S.err="";render()};
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
   if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i))}
@@ -2454,6 +2654,8 @@ function render(){
   if(S.view==="cov"){bindCov();bindTabs();if(COV_OK&&!CIDONE&&!S.covLoading&&!GAVE.cov){S.covLoading=true;loadCurr().then(()=>{S.covLoading=false;render()}).catch(e=>{S.covLoading=false;GAVE.cov=1;fail(e)})}}
   if(S.view==="rep"){bindRep();ensureRep()}
   if(S.view==="par")bindPm();
+  if(S.view==="kiosk")bindKiosk();
+  if(S.view==="clock")bindClock();
   if(S.view==="assess"){bindAssess();bindTabs()}
   if(S.view==="bank"){bindBank();bindTabs();bindPdf();if(COV_OK&&!CIDONE&&!S.ciTried){S.ciTried=true;ensureCurr().then(()=>{if(S.view==="bank")rr()})}}
   if(S.view==="att"){bindAtt();

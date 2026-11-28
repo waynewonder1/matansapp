@@ -25,7 +25,8 @@
   for (const k of ["staff", "learners", "guardians", "assessment_records", "teacher_notes", "attendance", "ai_insights", "parent_messages", "follow_up_actions",
     "score_reviews", "learner_consents", "learner_support_profiles", "learner_health_notes", "learner_needs", "learner_accommodations", "learner_goals",
     "goal_progress", "learner_questions", "learner_question_records", "staff_attendance", "learner_tiers", "learner_reports", "curriculum_coverage",
-    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log"]) T[k] = [];
+    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log", "matan_secrets"]) T[k] = [];
+  T.matan_secrets.push({ key: "clock_secret", value: "demo-clock-secret" });
 
   const STAFF = {
     head: { id: "de500000-0000-4000-8000-000000000001", name: "Mrs. Wairimu (demo director)", role: "head", phone: null, active: true },
@@ -156,7 +157,7 @@
   }));
 
   /* ---------------- a small stand-in for the Supabase database ---------------- */
-  const NOID = new Set(["matan_settings", "attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
+  const NOID = new Set(["matan_secrets", "matan_settings", "attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
   const INTID = new Set(["classes", "learning_areas", "terms", "competencies", "audit_log", "erasure_log"]);
   const DEF = {
     question_variants: { status: "pending", touch_status: "pending", created_at: "now" }, competencies: { source: "curriculum" },
@@ -274,6 +275,23 @@
     },
     // matan_erase_learner (migration 12), done the same way as the database function
     rpc: async (fn, a) => {
+      if (fn === "matan_clock") {
+        // like the database: first scan of the day signs in (late after the set time), a later one signs out
+        const me = demo.user, now = new Date(), today = day(now), hhmm = now.toTimeString().slice(0, 5);
+        if (!a.p_code) return { data: null, error: { message: "This QR code has expired. Scan the code on the office screen again." } };
+        const la = (T.matan_settings.find((x) => x.key === "staff_late_after") || {}).value || "07:30";
+        const r = T.staff_attendance.find((x) => x.staff_id === me && x.day === today);
+        if (!r || !r.time_in) {
+          const st = hhmm > la ? "late" : "present";
+          if (r) Object.assign(r, { status: st, time_in: hhmm, marked_by: me });
+          else T.staff_attendance.push(withDefaults("staff_attendance", { staff_id: me, day: today, status: st, time_in: hhmm, time_out: null, marked_by: me }));
+          return { data: { action: "in", time: hhmm, status: st, late_after: la }, error: null };
+        }
+        const [h, m] = (r.time_in || "0:0").split(":").map(Number), mins = now.getHours() * 60 + now.getMinutes() - (h * 60 + m);
+        if (!r.time_out && mins < 30) return { data: { action: "already_in", time: r.time_in, status: r.status }, error: null };
+        r.time_out = hhmm;
+        return { data: { action: "out", time: hhmm, time_in: r.time_in, status: r.status }, error: null };
+      }
       if (fn !== "matan_erase_learner") return { data: null, error: { message: `function ${fn} is not part of the demo` } };
       const me = T.staff.find((s) => s.id === demo.user);
       if (!me || me.role !== "head") return { data: null, error: { message: "Only the director can delete a child's records." } };

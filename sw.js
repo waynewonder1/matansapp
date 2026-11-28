@@ -42,7 +42,7 @@ self.addEventListener("fetch", e => {
     e.respondWith(appFile(req));
   } else if (url.hostname.endsWith(".supabase.co") && url.pathname.startsWith("/rest/v1/")) {
     e.respondWith(dataRead(req, url));
-  } else if (/^(fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net)$/.test(url.hostname)) {
+  } else if (/^(fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)$/.test(url.hostname)) {
     e.respondWith(library(req));
   }
 });

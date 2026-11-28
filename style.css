@@ -216,3 +216,46 @@ header{background:radial-gradient(circle at 88% 120%,#d7262e 0 70px,transparent 
 :root[data-contrast="high"] .offbar{background:#000}
 .offbar.ok{background:#2f8f5b}
 .offbar .ghost{background:#fff;color:#1a203a;border-color:#fff;padding:4px 12px}
+/* staff sign-in screen (office computer or tablet) */
+body.kiosk-on header,body.kiosk-on nav,body.kiosk-on #demobar,body.kiosk-on #offbar,body.kiosk-on .autoplan,body.clock-on header,body.clock-on nav,body.clock-on #demobar{display:none!important}
+body.clock-on .clk{margin-top:8vh}
+.kiosk{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;align-items:start}
+.kq-main{background:#1a203a;color:#f4efe4;border-radius:22px;padding:24px;text-align:center;border-bottom:6px solid #b68a4e}
+.kq-main h1{font:400 clamp(2rem,5vw,3.2rem)/1 Anton,Impact,sans-serif;text-transform:uppercase;letter-spacing:.02em;margin:0}
+.kq-clock{font:400 clamp(2.4rem,7vw,4.5rem)/1 Anton,Impact,sans-serif;color:#d9b77f;margin:8px 0 14px}
+.kq-qr{background:#fff;border-radius:16px;padding:14px;width:min(100%,380px);margin:0 auto}
+.kq-qr svg{display:block;width:100%;height:auto}
+.kq-help{font-size:1.1rem;margin:16px 0}
+.kq-main .ghost{background:transparent;color:#f4efe4;border-color:#3a4363}
+.kq-side{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px}
+.kq-row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+@media (max-width:760px){.kiosk{grid-template-columns:minmax(0,1fr)}}
+/* result of a scan, on the staff member's phone */
+.clk{text-align:center;padding:30px 18px;border-top:8px solid var(--good)}
+.clk.late{border-top-color:#c98a00}.clk.bad{border-top-color:var(--warn)}
+.clk-i{width:84px;height:84px;margin:0 auto 10px;border-radius:50%;display:grid;place-items:center;font-size:2.6rem;font-weight:700;color:#fff;background:var(--good)}
+.clk.late .clk-i{background:#c98a00}.clk.bad .clk-i{background:var(--warn)}
+.clk h2{font:400 2rem/1.1 Anton,Impact,sans-serif;text-transform:uppercase;letter-spacing:.02em}
+.clk p{font-size:1.15rem}
+/* printed registers, exam sheets and report cards (Print buttons) */
+#printsheet{display:none}
+@media print{
+ body.printing-sheet>*:not(#printsheet){display:none!important}
+ body.printing-sheet #printsheet{display:block}
+ #printsheet .rcard{break-after:page}
+ #printsheet .rcard:last-child{break-after:auto}
+ .sheet{font-size:9pt;color:#000}
+ .sheet-h{display:flex;gap:10px;align-items:center;border-bottom:2px solid #1a203a;padding-bottom:6px;margin-bottom:8px}
+ .sheet-h img{width:46px;height:46px;object-fit:contain}
+ .sheet-h h1{font-size:14pt;margin:2px 0}
+ .sheet-h span{font-size:8pt;color:#444}
+ .sheet table{width:100%;border-collapse:collapse;font-size:8pt}
+ .sheet th,.sheet td{border:1px solid #888;padding:2px 3px;text-align:center}
+ .sheet th:first-child,.sheet td:first-child,.sheet td:nth-child(2){text-align:left}
+ .sheet td.abs{background:#f6d5d2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .sheet td.late{background:#fbecc8;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .sheet tr.tot td{font-weight:700;background:#eee;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .sheet tr{break-inside:avoid}
+ .sheet-foot{margin-top:8px;font-size:8pt}
+ .sheet-sign{display:flex;justify-content:space-between;gap:12px;margin-top:22px;font-size:9pt}
+}

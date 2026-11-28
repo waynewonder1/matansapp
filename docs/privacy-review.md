@@ -28,7 +28,7 @@
 | Learning records | Scores, teacher comments, attendance, curriculum covered, report card comments | Personal data of a child |
 | Support and health | Need types (e.g. visual, hearing), accommodations, support goals, support tier, **doctor's report text**, health note | **Sensitive personal data: health** (DPA s.44 to s.46) |
 | Consents | Which consents a guardian gave, and when | Personal data |
-| Staff | Names, roles, phone numbers, staff attendance | Personal data |
+| Staff | Names, roles, phone numbers, staff attendance with sign-in and sign-out times (QR sign-in, added 29 Nov 2026: no location or photo is recorded) | Personal data |
 
 ## 3. Where the data goes
 

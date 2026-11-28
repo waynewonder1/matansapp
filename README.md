@@ -15,7 +15,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Set up
 
-1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 12 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
+1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 13 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
 2. **Secrets.** In Vercel, open your project, then Settings, then Environment Variables. Add these for Production and Preview:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
@@ -74,6 +74,31 @@ The Parents page sends every parent in a class either a personal **term update**
 - Messages never mention support tiers, needs or health.
 - Teachers see only their own class.
 
+## Staff sign-in with a QR code
+
+This needs migration 13, run after migration 12.
+
+1. **Set up the office screen:** on the office computer or a tablet, sign in as the director or senior teacher. Open **Staff, Open the sign-in screen**, or **Attendance, Teachers, Open the sign-in QR screen**, and leave it on. It shows a big QR code, the time and today's list.
+2. **Staff scan it:** they scan the code with their phone camera when they arrive and when they leave. They must be signed in to Matan EDU on their own phone (if not, they sign in and it finishes the scan, within 3 minutes).
+   - **First scan of the day:** signs them in, as Present, or Late after the time the director sets on the Staff page.
+   - **A later scan:** signs them out. A second scan within 30 minutes of signing in is ignored as a double scan.
+3. **Why it can't be faked:** the code changes every minute. It is worked out from a secret that only the director and senior teacher can read, and the database checks it (`matan_clock`). A photo of an old code does not work, so nobody can sign in from home or for a colleague.
+4. **Manual marking still works:** the director and senior teacher can still mark or correct anyone in Attendance, Teachers, including the new "Left" time.
+
+## Printing
+
+The Print buttons print just the sheet, with the school's name and the date, on A4. Use "Save as PDF" in the print window to keep a copy.
+
+- **Attendance, Learners:** choose a month, then **Print month**. You get the class register with every child by every school day (✓, L, A), with totals.
+- **Attendance, Teachers:** choose a month, then **Print month**. You get each staff member's days, with sign-in and sign-out times and totals.
+- **Report cards, Whole class:** choose a term, then:
+  - **Print exam results sheet:** every child's score and KICD level in each area, with averages and signature lines.
+  - **Print all report cards:** one A4 page per child.
+
+## Curriculum ticks
+
+Any teacher can tick a sub-strand as taught, but **only the director or the senior teacher can untick one**. With migration 13 the database also refuses it, not just the app.
+
 ## Data protection tools (director)
 
 These need migration 12. They are on the Staff page, under Data protection, and on each child's page.
@@ -95,6 +120,7 @@ No child's or guardian's name, phone number, email or ID number is sent to the A
 - A new tab says it needs migration-8: run `sql/migration-8-checks-curriculum-reports.sql`.
 - The question bank shows "Needs sight" but no "Add touch version" button: run `SQL/Migration 9 touch questions`.
 - The Staff page says to run migration 12, or there is no "Download everything" button on a child's page: run `SQL/Migration 12 data protection`.
+- The Staff page says to run migration 13, or there is no "Open the sign-in QR screen" button: run `SQL/Migration 13 strict curriculum and staff QR` (after migration 12).
 - No "Open the curriculum design" button on the Curriculum page: run `SQL/Migration 11 curriculum PDFs`. If the button says the design "has not been uploaded yet", upload `PG.pdf`, `PP1.pdf` and `PP2.pdf` in Supabase under Storage > curriculum. The bucket is private, so only signed-in staff can open them.
 
 ## Backups
