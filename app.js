@@ -338,7 +338,7 @@ async function boot(){
 async function enter(user){
   S.view="loading";render();
   const st=await run(sb.from("staff").select("id,name,role").eq("id",user.id).maybeSingle());
-  if(!st){await sb.auth.signOut();ME=null;S.view="login";S.err="This login is not set up as Matan staff yet.";render();return}
+  if(!st){await sb.auth.signOut({scope:"local"}).catch(()=>{});ME=null;S.view="login";S.err="This login is not set up as Matan staff yet.";render();return}
   ME=st;S.err="";
   if(!DEMO)offlineOwner(user.id);
   await loadAll();
@@ -2698,7 +2698,7 @@ function render(){
   const scb=$("scanbtn");if(scb)scb.onclick=()=>{S.view="scan";S.err="";render()};
   if(S.view!=="scan")stopScan();
   const so=$("signout");if(so)so.onclick=async()=>{if(DEMO){location.href=location.pathname;return}
-    const w=obMine().length;if(w&&!confirm(`${w} save${w===1?" has":"s have"} not uploaded yet. If you sign out now, ${w===1?"it waits":"they wait"} on this phone until you sign in here again with internet. Sign out anyway?`))return;if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut(navigator.onLine?undefined:{scope:"local"}).catch(()=>{});offlineForget();ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
+    const w=obMine().length;if(w&&!confirm(`${w} save${w===1?" has":"s have"} not uploaded yet. If you sign out now, ${w===1?"it waits":"they wait"} on this phone until you sign in here again with internet. Sign out anyway?`))return;if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut({scope:"local"}).catch(()=>{});offlineForget();location.replace(location.pathname);return;ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
   if(S.view==="loading"){$("nav").innerHTML="";m.innerHTML=`<p class="muted">Loading…</p>`;return}
   if(S.view==="login"||!ME){
     $("nav").innerHTML="";m.innerHTML=loginView();
