@@ -92,7 +92,7 @@ const QA=(c,a)=>Q[c][a].filter(q=>q.ok!==false);
 const qtext=(q,v)=>v==="B"&&q.b?q.b:q.a;
 const live=(l,r)=>!l.log.some(y=>y.rev===r.id);
 const mineSaved=(l,a)=>l.log.some(r=>r.t===CUR&&r.a===a&&r.role===myRole()&&live(l,r));
-const fail=e=>{console.error(e);S.err=(e&&e.message)||String(e);render()};
+const fail=e=>{console.error(e);const m=(e&&e.message)||String(e);S.err=!navigator.onLine&&/fetch|network|offline/i.test(m)?"You are offline. Seeing records works, but saving needs internet for now: try again when you are connected.":m;render()};
 
 async function run(p){const {data,error}=await p;if(error)throw error;return data}
 async function fetchAll(table,cols,order){
@@ -201,11 +201,38 @@ async function loadAttendance(){
   L.forEach(l=>{const c=cnt[l.id];l.att=c?Math.round(100*c.p/c.n):null});
 }
 
+/* ---------- offline use ---------- */
+// sw.js keeps the app and the last data each page loaded on this device, so the app opens without internet.
+// The copy belongs to one person: it is deleted when they sign out or someone else signs in here.
+function offlineUser(){
+  if(navigator.onLine||DEMO)return null;
+  try{const k=Object.keys(localStorage).find(k=>/^sb-.*-auth-token$/.test(k));const v=k&&JSON.parse(localStorage.getItem(k));return v&&v.user&&v.user.id?v.user:null}catch(e){return null}
+}
+function offlineForget(){
+  try{localStorage.removeItem("matan_cache_owner");localStorage.removeItem("matan_synced_at")}catch(e){}
+  if(window.caches)caches.delete("matan-data").catch(()=>{});
+}
+function offlineOwner(id){
+  try{const was=localStorage.getItem("matan_cache_owner");if(was&&was!==id)offlineForget();localStorage.setItem("matan_cache_owner",id)}catch(e){}
+}
+function offbar(){
+  const b=$("offbar");if(!b)return;
+  if(navigator.onLine||!ME){b.hidden=true;return}
+  let at="";try{const t=localStorage.getItem("matan_synced_at");if(t)at=new Date(t).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}catch(e){}
+  b.innerHTML=`<b>You are offline.</b> You are seeing what this device loaded${at?" on "+esc(at):" last time"}. Pages you have not opened with internet will be empty, and saving needs internet for now.`;
+  b.hidden=false;
+}
+addEventListener("offline",offbar);
+addEventListener("online",()=>{offbar();if(ME&&!DEMO)sb.auth.getSession().catch(()=>{})});  // renews the sign-in once the internet is back
+if("serviceWorker" in navigator&&(location.protocol==="https:"||/^(localhost|127\.0\.0\.1)$/.test(location.hostname)))
+  navigator.serviceWorker.register("sw.js").catch(e=>console.warn("Offline helper not started:",e&&e.message));
+
 /* ---------- sign in ---------- */
 async function boot(){
   try{
     const {data}=await sb.auth.getSession();
-    if(data&&data.session)await enter(data.session.user);else{S.view="login";render()}
+    const off=!data||!data.session?offlineUser():null;  // no internet: whoever was signed in on this device last
+    if(data&&data.session)await enter(data.session.user);else if(off)await enter(off);else{S.view="login";render()}
   }catch(e){S.view="login";S.err=e.message;render()}
 }
 async function enter(user){
@@ -213,7 +240,10 @@ async function enter(user){
   const st=await run(sb.from("staff").select("id,name,role").eq("id",user.id).maybeSingle());
   if(!st){await sb.auth.signOut();ME=null;S.view="login";S.err="This login is not set up as Matan staff yet.";render();return}
   ME=st;S.err="";
+  if(!DEMO)offlineOwner(user.id);
   await loadAll();
+  if(navigator.onLine&&!DEMO)try{localStorage.setItem("matan_synced_at",new Date().toISOString())}catch(e){}
+  offbar();
   S.view=isAdmin()?"home":"list";OV.loaded=false;render();
   setTimeout(autoMonthly,4000);  // monthly plans start by themselves (see autoMonthly)
 }
@@ -626,7 +656,7 @@ async function hasMonthPlan(l){
   return r.length>0;
 }
 function autoMonthly(){
-  if(!ME||S.autoOff||!SUP_OK||!AI_OK||!MONTH_OK||(S.batch&&S.batch.running))return;
+  if(!ME||S.autoOff||!navigator.onLine||!SUP_OK||!AI_OK||!MONTH_OK||(S.batch&&S.batch.running))return;
   if(monthTodo().length)runMonthly(true);
 }
 // Show progress without redrawing the page under someone who is working.
@@ -2167,7 +2197,7 @@ function render(){
   demoBar();
   const m=$("main");
   $("me").innerHTML=ME&&S.view!=="login"?`<span class="muted">Signed in as ${esc(ME.name)} · ${ROLEN[ME.role]||"Teacher"}</span> <button class="ghost" id="signout">Sign out</button>`:"";
-  const so=$("signout");if(so)so.onclick=async()=>{if(DEMO){location.href=location.pathname;return}if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut();ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
+  const so=$("signout");if(so)so.onclick=async()=>{if(DEMO){location.href=location.pathname;return}if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut(navigator.onLine?undefined:{scope:"local"}).catch(()=>{});offlineForget();ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
   if(S.view==="loading"){$("nav").innerHTML="";m.innerHTML=`<p class="muted">Loading…</p>`;return}
   if(S.view==="login"||!ME){
     $("nav").innerHTML="";m.innerHTML=loginView();

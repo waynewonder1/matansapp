@@ -82,6 +82,11 @@ Nothing is sent unless the guardian's **AI consent** is recorded for that child.
 - WhatsApp messages to parents are opened by a teacher and sent from their own phone; the app sends nothing by itself.
 - The database structure files are no longer published on the website (this update).
 - Presentations use demo mode (`?demo`): made-up children only, nothing real is read or saved.
+- **Offline copy on phones (added 28 Nov 2026):**
+  - To work without internet, the app keeps the last records each page loaded on that device, in the browser's own storage.
+  - Health notes and doctor's reports are never kept.
+  - The copy belongs to one staff member. It is deleted when they sign out, or when someone else signs in on that device.
+  - Risk: a lost phone that is still signed in holds that teacher's class records. Phones should have a screen lock (add this to A10), and the director removes a lost phone's owner on the Staff page or changes their password.
 
 ## 7. Backups (this update)
 
@@ -105,7 +110,7 @@ Supabase's **free plan keeps no backups** at all. Before this update, a damaged 
 | A7 | **Breach plan:** one page saying who decides, how to change passwords and lock accounts, and how to tell the ODPC within 72 hours and guardians when needed. | Director | Medium |
 | A8 | **Backups:** download a locked backup at least monthly; test a restore once on a spare project. | Director | Medium |
 | A9 | **Own the accounts:** move Supabase (and ideally Vercel and the Gemini key) into accounts owned by the school, not by individuals (task 10). | Director / developer | Medium |
-| A10 | **Staff:** strong passwords, no shared logins, sign out on shared computers; remove staff who leave on the Staff page. | All staff | Ongoing |
+| A10 | **Staff:** strong passwords, no shared logins, sign out on shared computers, a screen lock on any phone used for the app; remove staff who leave on the Staff page. | All staff | Ongoing |
 
 ## 9. Questions for the advisor
 

@@ -211,3 +211,6 @@ header .edu{display:inline-block;line-height:.95;padding:.06em .16em .02em;verti
 header h1{margin-bottom:6px}
 header{background:radial-gradient(circle at 88% 120%,#d7262e 0 70px,transparent 71px),radial-gradient(circle at 70% 88%,#d7262e 0 6px,transparent 7px),radial-gradient(circle at 97% 22%,#b68a4e 0 9px,transparent 10px),linear-gradient(100deg,#1a203a 55%,#2a1f3d 100%)}
 :root[data-contrast="high"] header{background:#fff}
+/* offline banner */
+.offbar{background:#d7262e;color:#fff;border-radius:12px;padding:10px 14px;margin-bottom:10px}
+:root[data-contrast="high"] .offbar{background:#000}

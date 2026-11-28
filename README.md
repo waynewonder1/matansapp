@@ -39,6 +39,27 @@ For presentations, add `?demo` to the address (or use "Open the demo" on the sig
 
 Each month the AI drafts every consenting child's goals and individual test again. This starts by itself a few seconds after the director, senior teacher or a class teacher signs in, for the classes that person can see. A box in the corner shows progress and has a Stop button, and people can keep working while it runs. Anything left over (stopped, failed, or a child added later) is tried again at the next sign-in. The "Make plans" button on the Learners page does the same by hand. Nothing is used until a teacher approves it.
 
+## Offline use and installing
+
+Matan EDU installs like an app:
+- **Android (Chrome):** menu, then "Add to Home screen" or "Install app".
+- **iPhone (Safari):** Share, then "Add to Home Screen".
+
+Without internet, it still opens for the person last signed in on that phone. It shows what that phone loaded the last time it had internet, and a red bar says so.
+
+**What works offline:**
+- Pages opened before with internet show their records.
+- A page never opened online says it needs internet.
+- Saving, AI, backups and staff changes need internet for now. (Saving attendance and scores offline is the next step.)
+
+**How it works:** `sw.js` keeps the copy and `manifest.webmanifest` describes the app.
+
+**What is stored on the phone:**
+- Health notes and doctor's reports are never stored.
+- The copy is deleted when that person signs out, or when someone else signs in on the phone.
+- On a shared phone or computer, staff should sign out.
+- After changing the app files, raise the number in `SHELL_CACHE` in `sw.js` if phones keep an old copy. Normally they pick up changes by themselves when online.
+
 ## Messages to parents
 
 The Parents page sends every parent in a class either a personal **term update** or the same **notice**, in English:
