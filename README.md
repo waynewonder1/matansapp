@@ -79,7 +79,7 @@ The Parents page sends every parent in a class either a personal **term update**
 This needs migration 13, run after migration 12.
 
 1. **Set up the office screen:** on the office computer or a tablet, sign in as the director or senior teacher. Open **Staff, Open the sign-in screen**, or **Attendance, Teachers, Open the sign-in QR screen**, and leave it on. It shows a big QR code, the time and today's list.
-2. **Staff scan it:** they scan the code with their phone camera when they arrive and when they leave. They must be signed in to Matan EDU on their own phone (if not, they sign in and it finishes the scan, within 3 minutes).
+2. **Staff scan it:** when they arrive and when they leave, they press **Scan QR to sign in / out** (at the top of the app, and on Attendance, Teachers), which opens the camera inside the app. Their phone's own camera app works too. They must be signed in to Matan EDU on their own phone (if not, they sign in and it finishes the scan, within 3 minutes).
    - **First scan of the day:** signs them in, as Present, or Late after the time the director sets on the Staff page.
    - **A later scan:** signs them out. A second scan within 30 minutes of signing in is ignored as a double scan.
 3. **Why it can't be faked:** the code changes every minute. It is worked out from a secret that only the director and senior teacher can read, and the database checks it (`matan_clock`). A photo of an old code does not work, so nobody can sign in from home or for a colleague.
@@ -90,7 +90,7 @@ This needs migration 13, run after migration 12.
 The Print buttons print just the sheet, with the school's name and the date, on A4. Use "Save as PDF" in the print window to keep a copy.
 
 - **Attendance, Learners:** choose a month, then **Print month**. You get the class register with every child by every school day (✓, L, A), with totals.
-- **Attendance, Teachers:** choose a month, then **Print month**. You get each staff member's days, with sign-in and sign-out times and totals.
+- **Attendance, Teachers (director only):** choose a month, then **Print month**. You get each staff member's days, with sign-in and sign-out times and totals.
 - **Report cards, Whole class:** choose a term, then:
   - **Print exam results sheet:** every child's score and KICD level in each area, with averages and signature lines.
   - **Print all report cards:** one A4 page per child.

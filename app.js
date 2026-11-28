@@ -1417,7 +1417,8 @@ function staffAttView(){
   return `<p class="muted" style="margin-top:0">${adm?"Record each teacher's day. A teacher sees only their own record.":"Your own attendance record."}</p>
   <div class="tools"><label class="muted">Date <input type="date" id="sad" value="${TA.date}" max="${todayStr()}"></label>
    ${adm&&CLOCK_OK?`<button class="ghost" id="kq_open">Open the sign-in QR screen</button>`:""}
-   <label class="muted">Month <input type="month" id="sam" value="${TA.pm||todayStr().slice(0,7)}" max="${todayStr().slice(0,7)}"></label> <button class="ghost" id="saprint">Print month</button></div>
+   ${isHead()?`<label class="muted">Month <input type="month" id="sam" value="${TA.pm||todayStr().slice(0,7)}" max="${todayStr().slice(0,7)}"></label> <button class="ghost" id="saprint">Print month</button>`:""}
+   ${CLOCK_OK?`<button class="primary" id="scan2" style="margin:0">Scan QR to sign in / out</button>`:""}</div>
   ${CLOCK_OK?`<p class="muted" style="margin:-6px 0 12px">${adm?`Staff sign in and out by scanning the QR code on the office screen with their phone. Late after ${esc(LATE)}${isHead()?" (change it on the Staff page)":""}. You can still mark or correct anyone here.`:`Sign in when you arrive and sign out when you leave: scan the QR code on the office screen with your phone camera.`}</p>`:""}
   ${!TA.loaded?'<p class="muted">Loading…</p>':`<div class="panel"><h2>Teachers · ${esc(fmtDate(TA.date+"T00:00:00"))}</h2>
    ${adm?'<p><button class="ghost" id="saall">Mark everyone present</button></p>':""}
@@ -1446,6 +1447,7 @@ function bindAtt(){
     const ko=$("kq_open");if(ko)ko.onclick=()=>{S.view="kiosk";S.err="";render()};
     const sm=$("sam");if(sm)sm.onchange=()=>{TA.pm=sm.value};
     const sp=$("saprint");if(sp)sp.onclick=()=>printStaffMonth(($("sam")||{}).value||todayStr().slice(0,7));
+    const s2=$("scan2");if(s2)s2.onclick=()=>{S.view="scan";S.err="";render()};
     const all=$("saall");if(all)all.onclick=()=>{staffList().forEach(s=>{if(!TA.rows[s.id])TA.rows[s.id]={status:"present",time_in:"",note:""}});TA.msg="";rr()};
     const sv=$("sasave");if(sv)sv.onclick=async()=>{
       const rows=Object.entries(TA.rows).filter(([,r])=>r.status).map(([id,r])=>({staff_id:id,day:TA.date,status:r.status,time_in:r.time_in||null,...(CLOCK_OK?{time_out:r.time_out||null}:{}),note:r.note||null,marked_by:ME.id}));
@@ -1752,6 +1754,58 @@ function clockView(){
   if(c.action==="already_in")return big("&#10003;","Already signed in",`You signed in at <b>${esc(c.time)}</b>. Scan again when you leave to sign out.`,"ok");
   return big("?","Nothing to record","Scan the QR code on the office screen.","bad");
 }
+// Scanning inside the app: the phone's back camera reads the QR on the office screen.
+// Chrome on Android reads QR codes itself; other phones (iPhone) use the small jsQR library.
+const SCAN={stream:null,timer:null,busy:false};
+const JSQR_LIB="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+function stopScan(){clearInterval(SCAN.timer);SCAN.timer=null;if(SCAN.stream){SCAN.stream.getTracks().forEach(t=>t.stop());SCAN.stream=null}}
+function scanView(){
+  return `<div class="panel scan"><h2>Scan to sign in or out</h2>
+  <p style="margin-top:0">Point your camera at the QR code on the office screen. Hold it steady for a moment.</p>
+  <div class="scan-box"><video id="scv" playsinline muted autoplay></video><div class="scan-frame" aria-hidden="true"></div></div>
+  <p id="scmsg" class="muted" role="status">Starting the camera…</p>
+  <button class="ghost" id="sc_cancel">Cancel</button>
+  <p class="muted" style="margin:10px 0 0">You can also scan with your phone’s own camera app: it does the same.</p></div>`;
+}
+async function scanFound(text){
+  const m=/[?&]clock=([0-9a-f]{6,})/i.exec(text)||/^([0-9a-f]{10})$/i.exec(String(text).trim());
+  if(!m){const e=$("scmsg");if(e)e.textContent="That is not the Matan sign-in code. Point the camera at the QR on the office screen.";return false}
+  stopScan();
+  try{sessionStorage.setItem("matan_clock",JSON.stringify({c:m[1],at:Date.now()}))}catch(e){}
+  await doClock();render();return true;
+}
+async function bindScan(){
+  $("sc_cancel").onclick=()=>{stopScan();S.view=isAdmin()?"home":"list";render()};
+  const msg=t=>{const e=$("scmsg");if(e)e.textContent=t};
+  if(SCAN.stream)return;
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("nocam");
+    SCAN.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"},audio:false});
+    if(S.view!=="scan"){stopScan();return}
+    const v=$("scv");v.srcObject=SCAN.stream;await v.play().catch(()=>{});
+    let det=null;
+    if("BarcodeDetector" in window){try{det=new BarcodeDetector({formats:["qr_code"]})}catch(e){det=null}}
+    if(!det)await loadScript(JSQR_LIB).catch(()=>{});
+    if(!det&&!window.jsQR)throw new Error("noreader");
+    msg("Looking for the QR code…");
+    const cv=document.createElement("canvas"),cx=cv.getContext("2d",{willReadFrequently:true});
+    SCAN.timer=setInterval(async()=>{
+      if(SCAN.busy||!v.videoWidth)return;SCAN.busy=true;
+      try{
+        let text="";
+        if(det){const r=await det.detect(v);if(r&&r.length)text=r[0].rawValue}
+        else{const w=Math.min(640,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);cv.width=w;cv.height=h;cx.drawImage(v,0,0,w,h);
+          const r=jsQR(cx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:"dontInvert"});if(r)text=r.data}
+        if(text)await scanFound(text);
+      }catch(e){}finally{SCAN.busy=false}
+    },300);
+  }catch(e){
+    stopScan();
+    msg(e&&e.message==="noreader"?"This phone cannot read QR codes in the app. Use the phone’s own camera app to scan the office screen instead."
+      :e&&e.message==="nocam"?"This browser cannot use the camera. Use the phone’s own camera app to scan the office screen instead."
+      :"The camera could not start. Allow the camera for this site (tap the lock or camera sign next to the address), or use the phone’s own camera app to scan.");
+  }
+}
 function bindClock(){const g=$("clk_go");if(g)g.onclick=()=>{S.clk=null;S.view=isAdmin()?"home":"list";render()}}
 // Staff page: when staff count as late, and the button for the office screen.
 function signinPanel(){
@@ -1801,6 +1855,7 @@ async function printClassMonth(c,ym){
   }catch(e){fail(e)}
 }
 async function printStaffMonth(ym){
+  if(!isHead())return;
   try{
     const days=monthDays(ym),from=days[0].iso,to=days[days.length-1].iso;
     const rows=await run(sb.from("staff_attendance").select("staff_id,day,status,time_in,note"+(CLOCK_OK?",time_out":"")).gte("day",from).lte("day",to).order("day").range(0,9999));
@@ -2631,7 +2686,9 @@ function demoBar(){
 function render(){
   demoBar();
   const m=$("main");
-  $("me").innerHTML=ME&&S.view!=="login"?`<span class="muted">Signed in as ${esc(ME.name)} · ${ROLEN[ME.role]||"Teacher"}</span> <button class="ghost" id="signout">Sign out</button>`:"";
+  $("me").innerHTML=ME&&S.view!=="login"?`<span class="muted">Signed in as ${esc(ME.name)} · ${ROLEN[ME.role]||"Teacher"}</span> ${CLOCK_OK&&S.view!=="kiosk"?`<button class="primary" id="scanbtn" style="margin:0">Scan QR to sign in / out</button> `:""}<button class="ghost" id="signout">Sign out</button>`:"";
+  const scb=$("scanbtn");if(scb)scb.onclick=()=>{S.view="scan";S.err="";render()};
+  if(S.view!=="scan")stopScan();
   const so=$("signout");if(so)so.onclick=async()=>{if(DEMO){location.href=location.pathname;return}
     const w=obMine().length;if(w&&!confirm(`${w} save${w===1?" has":"s have"} not uploaded yet. If you sign out now, ${w===1?"it waits":"they wait"} on this phone until you sign in here again with internet. Sign out anyway?`))return;if(S.batch){S.batch.stop=true;S.batch=null}const ap=$("autoplan");if(ap)ap.remove();await sb.auth.signOut(navigator.onLine?undefined:{scope:"local"}).catch(()=>{});offlineForget();ME=null;L=[];S.view="login";S.err="";S.sess=null;render()};
   if(S.view==="loading"){$("nav").innerHTML="";m.innerHTML=`<p class="muted">Loading…</p>`;return}
@@ -2646,7 +2703,7 @@ function render(){
   applyPrefs();
   const err=S.err?`<div class="note watch" role="alert">${esc(S.err)} <button class="ghost" id="dismiss" style="padding:2px 10px;font-size:.8rem">Dismiss</button></div>`:"";
   document.body.classList.toggle("kiosk-on",S.view==="kiosk");document.body.classList.toggle("clock-on",S.view==="clock");
-  m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());
+  m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="scan"?scanView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());
   const dm=$("dismiss");if(dm)dm.onclick=()=>{S.err="";render()};
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
   if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i))}
@@ -2656,6 +2713,7 @@ function render(){
   if(S.view==="par")bindPm();
   if(S.view==="kiosk")bindKiosk();
   if(S.view==="clock")bindClock();
+  if(S.view==="scan")bindScan();
   if(S.view==="assess"){bindAssess();bindTabs()}
   if(S.view==="bank"){bindBank();bindTabs();bindPdf();if(COV_OK&&!CIDONE&&!S.ciTried){S.ciTried=true;ensureCurr().then(()=>{if(S.view==="bank")rr()})}}
   if(S.view==="att"){bindAtt();

@@ -259,3 +259,8 @@ body.clock-on .clk{margin-top:8vh}
  .sheet-foot{margin-top:8px;font-size:8pt}
  .sheet-sign{display:flex;justify-content:space-between;gap:12px;margin-top:22px;font-size:9pt}
 }
+/* scanning the sign-in QR inside the app */
+.scan{text-align:center;max-width:520px;margin:0 auto 16px}
+.scan-box{position:relative;width:min(100%,420px);aspect-ratio:1;margin:0 auto 10px;border-radius:18px;overflow:hidden;background:#000}
+.scan-box video{width:100%;height:100%;object-fit:cover;display:block}
+.scan-frame{position:absolute;inset:14%;border:4px solid #d7262e;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
