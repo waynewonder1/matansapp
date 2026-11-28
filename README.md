@@ -15,7 +15,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Set up
 
-1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 13 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
+1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 14 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
 2. **Secrets.** In Vercel, open your project, then Settings, then Environment Variables. Add these for Production and Preview:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
@@ -97,7 +97,7 @@ The Print buttons print just the sheet, with the school's name and the date, on 
 
 ## Curriculum ticks
 
-Any teacher can tick a sub-strand as taught, but **only the director or the senior teacher can untick one**. With migration 13 the database also refuses it, not just the app.
+Any teacher can tick a sub-strand as taught, but **only the director or the senior teacher can untick one**. With migration 13 the database also refuses it, not just the app. Migration 14 makes the director's untick go through one checked database function (`matan_untick`); run it if a tick comes back after unticking.
 
 ## Data protection tools (director)
 

@@ -275,6 +275,13 @@
     },
     // matan_erase_learner (migration 12), done the same way as the database function
     rpc: async (fn, a) => {
+      if (fn === "matan_untick") {
+        const me = T.staff.find((x) => x.id === demo.user);
+        if (!me || (me.role !== "head" && me.role !== "senior")) return { data: null, error: { message: "Only the director or the senior teacher can untick a sub-strand." } };
+        const n = T.curriculum_coverage.filter((r) => r.item_id === a.p_item).length;
+        T.curriculum_coverage = T.curriculum_coverage.filter((r) => r.item_id !== a.p_item);
+        return { data: n, error: null };
+      }
       if (fn === "matan_clock") {
         // like the database: first scan of the day signs in (late after the set time), a later one signs out
         const me = demo.user, now = new Date(), today = day(now), hhmm = now.toTimeString().slice(0, 5);

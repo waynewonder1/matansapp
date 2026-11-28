@@ -2209,7 +2209,15 @@ function bindCov(){
     if(S.saving){b.checked=!b.checked;return}S.saving=true;const id=b.dataset.ci;
     try{
       if(b.checked)await run(sb.from("curriculum_coverage").insert({item_id:id,term_id:CURID||null,taught_by:ME.id,taught_on:todayStr()}));
-      else await run(sb.from("curriculum_coverage").delete().eq("item_id",id));
+      else{
+        // the director or senior teacher unticks through matan_untick (migration 14), which checks the role itself
+        const {error}=await sb.rpc("matan_untick",{p_item:id});
+        if(error){
+          if(!/matan_untick|PGRST202|function/i.test((error.message||"")+(error.code||"")))throw error;
+          const gone=await run(sb.from("curriculum_coverage").delete().eq("item_id",id).select("id"));  // before migration 14
+          if(!gone.length)throw new Error("The database did not allow the untick, so the tick stays. Run SQL/Migration 14 untick curriculum in Supabase, then try again.");
+        }
+      }
       await loadCurr();S.err="";rr();
     }catch(e){fail(e)}finally{S.saving=false}});
   const all=$("cov_all");if(all)all.onclick=async()=>{

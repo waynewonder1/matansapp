@@ -1774,6 +1774,35 @@ $$;
 revoke all on function public.matan_clock(text) from public, anon;
 grant execute on function public.matan_clock(text) to authenticated;
 
+-- 11e. unticking the curriculum through one checked function (from migration 14)
+-- Migration 14: the director or the senior teacher can untick a curriculum sub-strand.
+-- Run once in the Supabase SQL Editor. Safe to run again.
+--
+-- Unticking used to delete the tick straight from the table, and the table's rules decide who may.
+-- On the live database the director's untick was being refused without an error, so the tick came back.
+-- This does the untick in one function that checks "director or senior teacher" itself and says how many
+-- ticks it removed. Teachers still cannot untick (the function refuses them).
+
+create or replace function public.matan_untick(p_item uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  n integer;
+begin
+  if not (select public.matan_is_admin()) then
+    raise exception 'Only the director or the senior teacher can untick a sub-strand.';
+  end if;
+  delete from curriculum_coverage where item_id = p_item;
+  get diagnostics n = row_count;
+  return n;
+end;
+$$;
+revoke all on function public.matan_untick(uuid) from public, anon;
+grant execute on function public.matan_untick(uuid) to authenticated;
+
 -- 12. new ids carry on after the copied ones
 select setval('public.classes_id_seq', greatest(1, (select coalesce(max(id), 1) from public.classes)));
 select setval('public.learning_areas_id_seq', greatest(1, (select coalesce(max(id), 1) from public.learning_areas)));
