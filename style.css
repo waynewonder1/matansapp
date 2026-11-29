@@ -280,3 +280,14 @@ body.clock-on .clk{margin-top:8vh}
 input::placeholder,textarea::placeholder{opacity:.55}
 body.exams-on .autoplan{bottom:96px}
 @media (max-width:600px){.exbar{position:static}body.exams-on .autoplan{bottom:12px;left:12px;right:12px;width:auto}}
+/* mark sheet (Exams, Mark sheet) */
+.mk{min-width:0;width:auto}
+.mk th,.mk td{padding:4px;text-align:center;border:1px solid var(--line)}
+.mk .mk-n{text-align:left;position:sticky;left:0;background:var(--surface);z-index:1;min-width:9em;max-width:12em;color:var(--ink);font-weight:600;font-size:.85rem}
+.mk .mk-a{color:var(--ink);font-weight:600}
+.mk-in{width:2.8em;min-height:40px;text-align:center;font:600 1rem Fredoka,sans-serif;color:var(--ink);background:var(--surface);border:2px solid var(--line);border-radius:8px;padding:2px;text-transform:uppercase}
+.mk-in:focus{outline:3px solid var(--accent);outline-offset:1px}
+.mk-in.bad{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--surface))}
+.mk-done{color:var(--muted);background:var(--bg);font-weight:600}
+.mk .mk-n .tag{white-space:nowrap;font-size:.7rem;padding:1px 6px}
+@media (max-width:600px){.mk .mk-n{min-width:7em}}

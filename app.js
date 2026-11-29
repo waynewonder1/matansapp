@@ -1188,6 +1188,7 @@ function queueView(){
   <div class="tools">${visCls().map(x=>`<button class="chip" data-c="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
   ${!chk&&EXAM_OK?`<div class="tools"><span class="muted">Exam</span>${xs.map(x=>`<button class="chip" data-qex="${x.id}" aria-pressed="${!!e&&e.id===x.id}">${esc(KIND[x.kind])}: ${esc(x.title)}</button>`).join("")}
     ${endExam(c)?"":`<button class="chip" data-qex="bank" aria-pressed="${!e}">Question bank (no exam)</button>`}</div>
+    ${e?`<p style="margin:0 0 8px"><button class="ghost" id="q_marks">Children did it on paper? Type the marks in the mark sheet</button></p>`:""}
     ${xs.length?"":`<p class="muted" style="margin:0 0 8px">No approved exam for ${esc(c)} this term yet, so the whole question bank is used. Make one on the Exams page.</p>`}`:""}
   <div class="grid">${L.filter(l=>l.cls===c).map(l=>`<button class="card" data-i="${l.id}">${av(l,56)}<div style="flex:1"><b>${esc(l.name)}</b>${card(l)}</div></button>`).join("")||'<p class="muted">No learners in this class yet.</p>'}</div>`;
 }
@@ -1804,6 +1805,7 @@ function examsView(){
   if(!EX.loaded)return `<p class="muted">Loading exams…</p>`;
   if(EX.mode==="new")return examNewView();
   if(EX.mode==="edit"&&EX.open)return examEditView();
+  if(EX.mode==="marks"&&EX.open)return markView();
   const vis=visCls(),c=EX.cls=vis.includes(EX.cls)?EX.cls:(vis[0]||"");
   const mine=EX.list.filter(e=>e.cls===c&&(EX.allTerms||e.term_id===CURID||e.status==="approved"));
   const card=e=>`<div class="areaRow"><span style="flex:1;min-width:220px"><b>${esc(e.title)}</b><br><span class="muted">${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · by ${esc(STAFF[e.created_by]||"a staff member")}</span></span>
@@ -1870,7 +1872,7 @@ function examEditView(){
    <p class="muted" style="margin:0">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} question${its.length===1?"":"s"} · made by ${esc(STAFF[e.created_by]||"a staff member")}
     · <span class="tag ${e.status==="approved"?"ok":e.status==="submitted"?"warn":""}">${esc(EXST[e.status])}</span>${e.approved_by?` by ${esc(STAFF[e.approved_by]||"")}`:""}</p>
    ${e.kind==="end"?`<p class="muted" style="margin:6px 0 0">End-of-term: the scores from this exam go on the report card.</p>`:`<p class="muted" style="margin:6px 0 0">${esc(KIND[e.kind])}: the scores show in the results below, not on the report card.</p>`}
-   ${e.status==="approved"&&e.term_id===CURID?`<p style="margin:8px 0 0"><button class="primary" id="ex_assess">Assess ${esc(e.cls)} with this exam</button></p>`:""}
+   ${e.status==="approved"&&e.term_id===CURID?`<p style="margin:8px 0 0"><button class="primary" id="ex_assess">Assess ${esc(e.cls)} with this exam</button> <button class="primary" id="ex_marks">Mark sheet (type marks from paper)</button></p>`:""}
    ${exUsed(e)?`<div class="note tip">Children have been assessed on this exam, so its questions are locked: every child answers the same exam. To change it, make a copy.</div>`:""}
    ${e.status==="approved"||e.status==="archived"?`<details class="panel" style="margin:12px 0 0" ${exUsed(e)?"open":""}><summary><b>Results</b></summary>${exResults(e)}</details>`:""}
    ${(()=>{const tc=tierC(e.cls),ad=its.filter(i=>String(i.adapted||"").trim()).length;
@@ -1973,6 +1975,101 @@ async function exSetStatus(e,st){
   if(st==="draft"){ch.approved_by=null;ch.approved_at=null}
   await run(sb.from("exams").update(ch).eq("id",e.id));Object.assign(e,ch);
 }
+/* ---------- mark sheet: type in the marks from a paper exam ---------- */
+// One row per child, one box per question. A child's area is saved when every box in it is filled (0 to 5, NA or DA),
+// as the same records the Assessment tab makes. Saved areas show their marks and are locked; corrections are made on the
+// child's profile. What is typed but not saved is kept on this device (MK_KEY) until it is saved or cleared.
+const MK_KEY="matan_marks_draft";
+function mkLoad(id){try{const all=JSON.parse(localStorage.getItem(MK_KEY)||"{}");return (all[ME.id+"|"+id])||{}}catch(e){return {}}}
+function mkStore(id,d){try{const all=JSON.parse(localStorage.getItem(MK_KEY)||"{}"),k=ME.id+"|"+id;if(Object.keys(d).length)all[k]=d;else delete all[k];localStorage.setItem(MK_KEY,JSON.stringify(all))}catch(e){}}
+const mkVal=t=>{const v=String(t||"").trim().toUpperCase();return v===""?"":/^[0-5]$/.test(v)||v==="NA"||v==="DA"?v:null};
+const mkTierC=l=>ADAPT_OK&&l.tier&&l.tier.confirmed==="C";
+// my saved mark for each question, and which areas are already done (also by the question bank, for End-of-term)
+function mkSaved(e,its,l){
+  const rows=(EXR[e.id]||[]).filter(r=>r.learner_id===l.id&&r.rater_role===myRole()&&exLive(EXR[e.id],r)),by={},done=new Set();
+  rows.forEach(r=>{by[r.exam_item_id]=r.score;const i=its.find(x=>x.id===r.exam_item_id);if(i)done.add(i.area)});
+  if(e.kind==="end"&&myRole()==="teacher")l.cur.forEach((v,a)=>{if(v!==null)done.add(a)});
+  return {by,done};
+}
+function markView(){
+  const e=EX.list.find(x=>x.id===EX.open);if(!e)return `<p class="muted">This exam was not found.</p>`;
+  const its=exItems(e);if(!EX.items[e.id]||!EXR[e.id])return `<p class="muted">Loading the mark sheet…</p>`;
+  const A=AR(e.cls),kids=L.filter(l=>l.cls===e.cls),d=EX.mk=EX.mk&&EX.mk.id===e.id?EX.mk:{id:e.id,v:mkLoad(e.id)};
+  const areas=[...new Set(its.map(i=>i.area))].sort((a,b)=>a-b),cols=areas.flatMap(a=>its.filter(i=>i.area===a));
+  const qn=i=>its.indexOf(i)+1,who=ME.role==="head"?"the director":"the teacher";
+  const head1=areas.map(a=>`<th colspan="${its.filter(i=>i.area===a).length}" class="mk-a">${esc(A[a].n)}</th>`).join("");
+  const head2=cols.map(i=>{const c=ciById(i.curriculum_item_id);return `<th class="mk-q" title="${esc((c?c.code+" ":"")+(i.prompt||""))}">Q${qn(i)}</th>`}).join("");
+  const body=kids.map((l,r)=>{const sv=mkSaved(e,its,l);
+    return `<tr><th scope="row" class="mk-n">${esc(l.name)}${mkTierC(l)?' <span class="tag">Tier C</span>':""}</th>${cols.map((i,c)=>{
+      if(sv.done.has(i.area)){const v=sv.by[i.id];return `<td class="mk-done" title="Saved">${v!==undefined?esc(v):"✓"}</td>`}
+      const k=l.id+"|"+i.id,v=d.v[k]||"",bad=mkVal(v)===null;
+      return `<td><input type="text" class="mk-in${bad?" bad":""}" data-mk="${k}" data-r="${r}" data-c="${c}" value="${esc(v)}" maxlength="2" autocomplete="off" aria-label="${esc(l.name)}, question ${qn(i)}"></td>`}).join("")}</tr>`}).join("");
+  const typed=Object.values(d.v).filter(x=>String(x).trim()).length;
+  const leftOut=e.kind==="end"?[0,1,2,3,4].filter(a=>!areas.includes(a)):[];
+  return `<div class="panel"><p style="margin:0"><button class="ghost" id="mk_back">Back to the exam</button></p>
+   <h2 style="margin:10px 0 2px">Mark sheet: ${esc(e.title)}</h2>
+   <p class="muted" style="margin:0 0 8px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${its.length} question${its.length===1?"":"s"}. Type each child’s mark from the paper: <b>0 to 5</b>, or <b>NA</b> (not asked) or <b>DA</b>. Press Enter to go down to the next child. The marks are saved as ${who}’s.</p>
+   <div class="note tip" style="margin:0 0 8px">An area is saved for a child when all its boxes are filled. Grey boxes are already saved and cannot be changed here: to correct one, use “Correct mine” on the child’s profile.${kids.some(mkTierC)?" Children marked Tier C did the adapted version of each question.":""}</div>
+   ${leftOut.length?`<div class="note watch" style="margin:0 0 8px">This exam has no questions for ${leftOut.map(a=>esc(A[a].full)).join(", ")}. Assess ${leftOut.length===1?"that area":"those areas"} on the Assessment tab (the question bank is used), so the report card is complete.</div>`:""}
+   <div class="tools"><button class="primary" id="mk_save" ${typed?"":"disabled"}>Save marks</button> <button class="ghost" id="mk_print">Print a blank mark sheet</button> ${typed?`<button class="ghost" id="mk_clear">Clear what is not saved (${typed})</button>`:""}</div>
+   ${EX.msg?`<div class="note good" role="status">${esc(EX.msg)}</div>`:""}${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}
+   <div class="scroll mk-wrap"><table class="mk"><thead><tr><th rowspan="2" class="mk-n">Learner</th>${head1}</tr><tr>${head2}</tr></thead><tbody>${body||`<tr><td>No learners in ${esc(e.cls)}.</td></tr>`}</tbody></table></div>
+   <details style="margin-top:10px"><summary><b>The questions</b></summary>${cols.map(i=>{const c=ciById(i.curriculum_item_id);return `<p style="margin:6px 0"><b>Q${qn(i)}</b> <span class="muted">${esc(A[i.area].n)}${c?" · "+esc(c.code+" "+c.name):""}</span><br>${esc(i.prompt||"")}${i.look_for?` <span class="muted">· Look for: ${esc(i.look_for)}</span>`:""}${i.adapted?`<br><span class="tag">Tier C</span> ${esc(i.adapted)}`:""}</p>`}).join("")}</details></div>`;
+}
+async function mkSave(e){
+  const its=exItems(e),d=EX.mk,kids=L.filter(l=>l.cls===e.cls),at=new Date().toISOString(),areas=[...new Set(its.map(i=>i.area))];
+  const problems=[];let nKids=0,nAreas=0,waiting=0;
+  for(const l of kids){
+    const sv=mkSaved(e,its,l),rows=[];
+    for(const a of areas){
+      if(sv.done.has(a))continue;
+      const g=its.filter(i=>i.area===a),vals=g.map(i=>mkVal(d.v[l.id+"|"+i.id]));
+      if(vals.every(v=>v===""))continue;
+      const nm=`${l.name.split(" ")[0]}, ${AR(e.cls)[a].n}`;
+      if(vals.some(v=>v===null)){problems.push(`${nm}: a mark is not 0 to 5, NA or DA`);continue}
+      const empty=vals.filter(v=>v==="").length;if(empty){problems.push(`${nm}: ${empty} box${empty===1?"":"es"} still empty`);continue}
+      if(myRole()==="teacher"&&!vals.some(v=>/^[0-5]$/.test(v))){problems.push(`${nm}: every mark is NA or DA, so there is no score`);continue}
+      g.forEach((i,k)=>rows.push({id:uuid(),entered_at:at,learner_id:l.id,term_id:CURID,competency_id:i.competency_id,variant_id:i.variant_id||null,rater_id:ME.id,rater_role:myRole(),
+        score:vals[k],support_code:"R0",comment:null,...(SUP_OK?{adapted:!!(mkTierC(l)&&String(i.adapted||"").trim())}:{}),exam_id:e.id,exam_item_id:i.id}));
+      nAreas++;
+    }
+    if(!rows.length)continue;
+    const kept=await saveOrQueue({table:"assessment_records",op:"insert",rows,label:`${l.name}: ${e.title} marks`});
+    if(kept){waiting++;obOverlayScores(l)}else await loadScores(l.id);
+    l.loaded=false;nKids++;
+    (EXR[e.id]=EXR[e.id]||[]).push(...rows.map(r=>({id:r.id,learner_id:r.learner_id,exam_item_id:r.exam_item_id,competency_id:r.competency_id,score:r.score,rater_role:r.rater_role,rater_id:r.rater_id,revision_of:null})));
+    rows.forEach(r=>{delete d.v[r.learner_id+"|"+r.exam_item_id]});mkStore(e.id,d.v);
+  }
+  EX.msg=nKids?`Saved ${nAreas} area${nAreas===1?"":"s"} for ${nKids} child${nKids===1?"":"ren"}.${waiting?" No internet: they are kept on this phone and upload by themselves later.":""}`:"";
+  EX.err=problems.length?`Not saved yet: ${problems.join("; ")}.`:nKids?"":"Nothing to save: fill every box of an area for a child first.";
+}
+function printMarkSheet(e){
+  const its=exItems(e),A=AR(e.cls),areas=[...new Set(its.map(i=>i.area))].sort((a,b)=>a-b),cols=areas.flatMap(a=>its.filter(i=>i.area===a)),qn=i=>its.indexOf(i)+1;
+  const body=`<p style="margin:0 0 6px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · write 0 to 5, NA or DA in each box</p>
+   <table><thead><tr><th>Learner</th>${areas.map(a=>`<th colspan="${its.filter(i=>i.area===a).length}">${esc(A[a].n)}</th>`).join("")}</tr>
+   <tr><th></th>${cols.map(i=>`<th>Q${qn(i)}</th>`).join("")}</tr></thead>
+   <tbody>${L.filter(l=>l.cls===e.cls).map(l=>`<tr><td>${esc(l.name)}${mkTierC(l)?" (Tier C)":""}</td>${cols.map(()=>"<td>&nbsp;</td>").join("")}</tr>`).join("")}</tbody></table>
+   <p class="sheet-foot">Type the marks into Matan EDU: Exams, open the exam, Mark sheet.</p>`;
+  printSheet("Mark sheet: "+e.title,body,true);
+}
+function bindMarks(){
+  const e=EX.list.find(x=>x.id===EX.open);if(!e)return;
+  const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
+  on("mk_back",()=>{EX.mode="edit";EX.msg="";EX.err="";render()});
+  on("mk_print",()=>printMarkSheet(e));
+  on("mk_clear",()=>{if(!confirm("Clear every mark typed here that is not saved yet?"))return;EX.mk.v={};mkStore(e.id,{});EX.msg="";EX.err="";rr()});
+  on("mk_save",async()=>{if(S.saving)return;S.saving=true;EX.msg="";EX.err="";
+    try{await mkSave(e)}catch(er){EX.err="The marks were not saved: "+((er&&er.message)||er)}finally{S.saving=false;rr()}});
+  const ins=[...document.querySelectorAll("[data-mk]")];
+  ins.forEach(x=>{
+    x.oninput=()=>{const v=x.value;if(String(v).trim())EX.mk.v[x.dataset.mk]=v;else delete EX.mk.v[x.dataset.mk];mkStore(e.id,EX.mk.v);
+      x.classList.toggle("bad",mkVal(v)===null);const sb2=$("mk_save");if(sb2)sb2.disabled=!Object.keys(EX.mk.v).length};
+    x.onkeydown=ev=>{if(ev.key!=="Enter"&&ev.key!=="ArrowDown"&&ev.key!=="ArrowUp")return;ev.preventDefault();
+      const r=+x.dataset.r,c=x.dataset.c,up=ev.key==="ArrowUp",col=ins.filter(y=>y.dataset.c===c&&(up?+y.dataset.r<r:+y.dataset.r>r));
+      const nx=(up?col[col.length-1]:col[0])||(ev.key==="Enter"?ins.find(y=>+y.dataset.c===+c+1):null);
+      if(nx){nx.focus();nx.select()}};
+  });
+}
 function printExam(e){
   const its=EX.items[e.id]||[],A=AR(e.cls);let n=0;
   const body=`<p style="margin:0 0 6px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} questions · ${esc(EXST[e.status])}${e.approved_by?" by "+esc(STAFF[e.approved_by]||""):""}</p>
@@ -1987,6 +2084,11 @@ function bindExams(){
   if(EX.mode==="new"&&!CIDONE&&!S.ciTried2){S.ciTried2=true;ensureCurr().then(()=>{if(S.view==="exams")rr()})}
   if(EX.mode==="edit"&&EX.open&&!EX.items[EX.open]&&!S.exiLoading&&!GAVE["exi"+EX.open]){S.exiLoading=true;
     Promise.all([loadExamItems(EX.open),CIDONE?0:ensureCurr(),loadExamResults(EX.open)]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["exi"+EX.open]=1;fail(er)});return}
+  if(EX.mode==="marks"&&EX.open){
+    if((!EX.items[EX.open]||!EXR[EX.open])&&!S.exiLoading&&!GAVE["mk"+EX.open]){S.exiLoading=true;const id=EX.open;
+      Promise.all([EX.items[id]?0:loadExamItems(id),EXR[id]?0:loadExamResults(id),CIDONE?0:ensureCurr()]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["mk"+id]=1;fail(er)});return}
+    return bindMarks();
+  }
   const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
   const say=(m,bad)=>{EX.msg=bad?"":m;EX.err=bad?m:""};
   // list
@@ -2063,6 +2165,7 @@ function bindExams(){
     const [row]=await run(sb.from("exams").insert({cls:e.cls,term_id:CURID||null,kind:e.kind,title:`${e.cls} ${KIND[e.kind]} ${CUR}`,instructions:e.instructions||null,status:"draft",created_by:ME.id}).select("*"));
     EX.list.unshift(row);EX.items[row.id]=its.map(i=>({...i,id:uuid()}));EX.open=row.id;await exSaveItems(row)},"Copied as a new draft for this term. Edit it, then send it for approval."));
   on("ex_print",()=>{exGrab();printExam(e)});
+  on("ex_marks",()=>{EX.mode="marks";EX.msg="";EX.err="";EX.mk=null;render()});
   on("ex_assess",()=>{S.qex=S.qex||{};S.qex[e.cls]=e.id;S.cls=e.cls;S.qmode="exam";S.view="queue";S.err="";render()});
 }
 
@@ -3110,6 +3213,7 @@ function render(){
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
   if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".chip[data-qex]").forEach(b=>b.onclick=()=>{S.qex=S.qex||{};S.qex[pickCls(S.cls)]=b.dataset.qex;render()});
     const qe=S.qmode==="check"&&CHK_OK?null:qExam(pickCls(S.cls));
+    const qm=$("q_marks");if(qm&&qe)qm.onclick=()=>{EX.open=qe.id;EX.mode="marks";EX.msg="";EX.err="";EX.mk=null;S.view="exams";S.err="";render()};
     m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i,qe?qe.id:null));
     if(qe&&qe.kind!=="end"&&(!EX.items[qe.id]||!EXR[qe.id])&&!S.qxLoading&&!GAVE["qx"+qe.id]){S.qxLoading=true;
       Promise.all([EX.items[qe.id]?0:loadExamItems(qe.id),EXR[qe.id]?0:loadExamResults(qe.id)]).then(()=>{S.qxLoading=false;if(S.view==="queue")rr()}).catch(e=>{S.qxLoading=false;GAVE["qx"+qe.id]=1;fail(e)})}}

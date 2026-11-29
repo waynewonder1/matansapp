@@ -118,6 +118,13 @@ This needs migration 15, run after 12 to 14.
    - Tier C children see the adapted version automatically. The normal question is shown underneath, and "Task was adapted" is ticked.
    - The class list shows how far each child is in that exam.
    - Without internet it works as before: the scores wait on the phone. A teacher's phone keeps its class's approved exams once a day while online.
+7b. **Mark sheet (paper exams):** if the children did the exam on paper, open the exam and press **Mark sheet**. The Assessment tab has a button for it too.
+   - It shows one row per child and one box per question. Type 0 to 5, NA or DA, and press Enter to go down to the next child.
+   - **Save marks** saves every area where all the boxes for a child are filled. It lists any area that is not complete, or that has a wrong mark (outlined in red).
+   - Saved marks turn grey and are locked. Correct them with "Correct mine" on the child's profile.
+   - Typing that is not saved yet is kept on this device, so a refresh does not lose it.
+   - **Print a blank mark sheet** gives a paper copy with every child's name to fill in by hand.
+   - The marks are saved exactly like the Assessment tab saves them, offline too. Tier C children are marked against the adapted version.
 8. **Results:** an approved exam has a **Results** table with each child's average per area, and the class average.
    - Once any child has been assessed, the exam is **locked**, so every child answers the same questions.
    - To change a locked exam, use **Make a copy**.
