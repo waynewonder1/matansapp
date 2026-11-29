@@ -33,7 +33,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Demo mode
 
-For presentations, add `?demo` to the address (or use "Open the demo" on the sign-in page). The app then runs with 24 made-up children and 4 made-up staff, entirely inside the browser tab: nothing is read from or saved to the real database, the AI answers are canned (nothing is sent to Gemini), WhatsApp messages are shown on screen instead of sent, and every change disappears on refresh. The yellow bar at the top has "View as" buttons for the director, senior teacher and class teachers, and printed report cards say "Sample report card · made-up child". The question bank, curriculum, classes and terms in the demo are the real ones, copied into `demo-data.js` by `python -I SQL/backup/make-demo-data.py` (run it again after refreshing the rebuild file). The made-up children are in `demo.js`.
+For presentations, add `?demo` to the address (or use "Open the demo" on the sign-in page). The app then runs with 24 made-up children and 4 made-up staff, entirely inside the browser tab: nothing is read from or saved to the real database, the AI answers are canned (nothing is sent to Gemini), WhatsApp messages are shown on screen instead of sent, and every change disappears on refresh. The yellow bar at the top has "View as" buttons for the director, senior teacher and class teachers, and printed report cards say "Sample report card · made-up child". The question bank, curriculum, classes and terms in the demo are the real ones, copied into `demo-data.js` by `python -I SQL/backup/make-demo-data.py` (run it again after refreshing the rebuild file). The made-up children are in `demo.js`. The demo also has two sample exams: an approved PP1 Mid-term with five children already assessed (try the Results table and the Assessment tab), and a PG Opener waiting for approval.
 
 ## Monthly plans
 
@@ -113,11 +113,22 @@ This needs migration 15, run after 12 to 14.
 4. **Approve it:** the teacher presses **Send for approval**. The director or senior teacher then **Approves** it, **Sends it back to draft**, or **Archives** it. Approved exams stay in the bank. **Make a copy** reuses one in a later term.
 5. **Print the exam:** gives a paper copy for the teacher's file.
 6. **Children in Tier C:** each question can have an **adapted version**: simpler words, real objects or touch, with its own "look for". The editor shows how many children in the class are in Tier C, and how many adapted versions are written. When a Tier C child is assessed, the adapted version is shown, or the normal question where none is written. (These columns were added to migration 15 on 30 Nov 2026: if you ran it before then, run it again.)
+7. **Assess the class with it:** on an approved exam press **Assess [class] with this exam**, or open the **Assessment** tab and choose the exam in the **Exam** row. Then:
+   - Call each child and score each question 0 to 5, NA or DA, the same as before.
+   - Tier C children see the adapted version automatically. The normal question is shown underneath, and "Task was adapted" is ticked.
+   - The class list shows how far each child is in that exam.
+   - Without internet it works as before: the scores wait on the phone. A teacher's phone keeps its class's approved exams once a day while online.
+8. **Results:** an approved exam has a **Results** table with each child's average per area, and the class average.
+   - Once any child has been assessed, the exam is **locked**, so every child answers the same questions.
+   - To change a locked exam, use **Make a copy**.
 
 **What counts where:**
 - Only **End-of-term** exams count for the report card, the progress graph and the exam results sheet. Scores entered before exams existed still count as before.
+- Opener and Mid-term results show on the exam's Results table and in the child's assessment records, labelled with the exam's name.
+- An End-of-term exam covers all five areas. Where it has no questions for an area, the approved question bank questions are used, so the report card is complete.
+- When a class has an approved End-of-term exam, the learner's **Start end-of-term exam** button uses it.
 - A class can have only one approved End-of-term exam per term.
-- Exams contain nothing about any child.
+- Exams contain nothing about any child. The scores are saved like every other score, with the exam they belong to.
 
 ## Curriculum ticks
 

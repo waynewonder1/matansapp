@@ -93,7 +93,8 @@ const prog=l=>l.cur.filter(v=>v!==null).length;
 const QA=(c,a)=>Q[c][a].filter(q=>q.ok!==false);
 const qtext=(q,v)=>v==="B"&&q.b?q.b:q.a;
 const live=(l,r)=>!l.log.some(y=>y.rev===r.id);
-const mineSaved=(l,a)=>l.log.some(r=>r.t===CUR&&r.a===a&&r.role===myRole()&&live(l,r));
+// End-of-term scores: records without an exam (the question bank) or from an End-of-term exam.
+const mineSaved=(l,a)=>l.log.some(r=>r.t===CUR&&r.a===a&&r.role===myRole()&&live(l,r)&&(!r.ex||exKind(r.ex)==="end"));
 const fail=e=>{console.error(e);const m=(e&&e.message)||String(e);S.err=!navigator.onLine&&/fetch|network|offline/i.test(m)?"You are offline. Seeing records works, but saving needs internet for now: try again when you are connected.":m;render()};
 
 async function run(p){const {data,error}=await p;if(error)throw error;return data}
@@ -139,13 +140,14 @@ async function loadScores(only){
 }
 async function loadRecords(l){
   const [rows,notes,msgs,acts]=await Promise.all([
-    run(sb.from("assessment_records").select("id,public_id,term_id,competency_id,variant_id,rater_id,rater_role,score,support_code,comment,revision_of,entered_at"+(SUP_OK?",adapted":"")).eq("learner_id",l.id).order("entered_at").range(0,999)),
+    run(sb.from("assessment_records").select("id,public_id,term_id,competency_id,variant_id,rater_id,rater_role,score,support_code,comment,revision_of,entered_at"+(SUP_OK?",adapted":"")+(EXAM_OK?",exam_id,exam_item_id":"")).eq("learner_id",l.id).order("entered_at").range(0,999)),
     run(sb.from("teacher_notes").select("body,created_at,staff(name)").eq("learner_id",l.id).order("created_at")),
     run(sb.from("parent_messages").select("id,channel,language,sent_at,staff(name)").eq("learner_id",l.id).order("sent_at",{ascending:false}).limit(10)),
     run(sb.from("follow_up_actions").select("id,action,owner_id,due_date,status,area_id,completed_at"+(SUP_OK?",goal_id":"")).eq("learner_id",l.id).order("due_date"))]);
   l.log=rows.map(r=>{const c=COMP[r.competency_id]||{};
     return {id:r.id,pid:r.public_id,tid:r.term_id,t:TERMID[r.term_id],cid:r.competency_id,vid:r.variant_id,a:c.a,c:c.code||"—",st:c.st||"",
-      role:r.rater_role,rater:r.rater_id,score:sv(r.score),sc:r.support_code,cm:r.comment||"",adapted:!!r.adapted,rev:r.revision_of,by:STAFF[r.rater_id]||"",ts:fmtDate(r.entered_at)}});
+      role:r.rater_role,rater:r.rater_id,score:sv(r.score),sc:r.support_code,cm:r.comment||"",adapted:!!r.adapted,rev:r.revision_of,by:STAFF[r.rater_id]||"",ts:fmtDate(r.entered_at),
+      ex:r.exam_id||null,xi:r.exam_item_id||null}});
   obOverlayScores(l);
   l.notes=notes.map(n=>({d:fmtDate(n.created_at),x:n.body,by:n.staff?n.staff.name:""}));
   l.msgs=msgs.map(m=>({id:m.id,ch:m.channel,lang:m.language,at:fmtDate(m.sent_at),by:m.staff?m.staff.name:""}));
@@ -202,6 +204,7 @@ async function loadAll(){
   if(!isAdmin())L=L.filter(l=>TEACHID[l.cls]===ME.id);
   gu.forEach(g=>{const l=byId(g.learner_id);if(l&&!l.guardian){l.guardian=g.name;l.phone=g.phone||""}});
   await loadScores();
+  if(EXAM_OK){try{await loadExams()}catch(e){console.warn("Exams:",e&&e.message)}}
   AGR=await fetchAll("rater_agreement","learner_id,term_id,competency_id,gap","learner_id");
   await loadAttendance();
   await loadSupportAll();
@@ -285,9 +288,9 @@ function obOverlayScores(l){
   if(l.log){const have=new Set(l.log.map(x=>x.id));
     rows.filter(r=>!have.has(r.id)).forEach(r=>{const c=COMP[r.competency_id]||{};
       l.log.push({id:r.id,pid:"waiting",tid:r.term_id,t:TERMID[r.term_id],cid:r.competency_id,vid:r.variant_id,a:c.a,c:c.code||"—",st:c.st||"",role:r.rater_role,rater:r.rater_id,
-        score:sv(r.score),sc:r.support_code,cm:r.comment||"",adapted:!!r.adapted,rev:null,by:ME.name,ts:fmtDate(r.entered_at)+" (waiting to upload)",wait:true})})}
+        score:sv(r.score),sc:r.support_code,cm:r.comment||"",adapted:!!r.adapted,rev:null,by:ME.name,ts:fmtDate(r.entered_at)+" (waiting to upload)",wait:true,ex:r.exam_id||null,xi:r.exam_item_id||null})})}
   // the same sum as the area_scores view: teacher scores 0 to 5, averaged and rounded
-  const by={};rows.filter(r=>r.term_id===CURID&&r.rater_role==="teacher"&&/^[0-5]$/.test(r.score)).forEach(r=>{const a=(COMP[r.competency_id]||{}).a;if(a!==undefined)(by[a]=by[a]||[]).push(+r.score)});
+  const by={};rows.filter(r=>r.term_id===CURID&&r.rater_role==="teacher"&&/^[0-5]$/.test(r.score)&&(!r.exam_id||exKind(r.exam_id)==="end")).forEach(r=>{const a=(COMP[r.competency_id]||{}).a;if(a!==undefined)(by[a]=by[a]||[]).push(+r.score)});
   Object.entries(by).forEach(([a,v])=>{if(l.cur[+a]===null)l.cur[+a]=Math.round(avg(v))});
 }
 // Once a day, with internet, loads every child in the teacher's own class onto this phone,
@@ -300,6 +303,10 @@ async function warmOffline(){
     if(S.sess&&S.sess.id===l.id)continue;
     try{await loadRecords(l);if(SUP_OK)await loadSupport(l)}catch(e){console.warn("Offline copy:",e&&e.message);return}
     await new Promise(r=>setTimeout(r,250));
+  }
+  if(EXAM_OK)for(const e of EX.list.filter(x=>x.status==="approved"&&x.term_id===CURID&&TEACHID[x.cls]===ME.id)){
+    if(!ME||!navigator.onLine)return;
+    try{await loadExamItems(e.id);await loadExamResults(e.id)}catch(er){console.warn("Offline copy of exams:",er&&er.message);return}
   }
   try{localStorage.setItem("matan_warm",tag)}catch(e){}
 }
@@ -1042,7 +1049,7 @@ function aiPanel(l){
 function recPanel(l){
   if(!l.log.length)return "";
   const me=myRole(),groups={};
-  l.log.forEach(r=>{const k=r.t+"|"+r.cid;(groups[k]=groups[k]||{rows:[],t:r.t,cid:r.cid,a:r.a}).rows.push(r)});
+  l.log.forEach(r=>{const k=r.t+"|"+(r.ex||"")+"|"+(r.xi||r.cid);(groups[k]=groups[k]||{rows:[],t:r.t,cid:r.cid,a:r.a,ex:r.ex}).rows.push(r)});
   let h=`<div class="panel"><h2>Assessment records</h2><p class="muted">Every score is saved as its own record and records are never changed. A correction is added as a new record that points to the one it replaces. You can only correct your own scores, and only this term’s.</p>`;
   if(S.rev){const r=l.log.find(x=>x.id===S.rev);
     h+=`<div class="note tip"><b>Correct your score for ${esc(r.c)}</b> (currently ${r.score})<div class="pick" id="rg" style="margin:8px 0">${GR.map(x=>`<button class="${num(x)?"":"sm"}" data-v="${x}" aria-pressed="${S.rg===x}">${x}</button>`).join("")}</div>
@@ -1052,7 +1059,7 @@ function recPanel(l){
     const t=g.rows.find(r=>r.role==="teacher"&&live(l,r)),d=g.rows.find(r=>r.role==="director"&&live(l,r)),mine=g.rows.find(r=>r.role===me&&live(l,r));
     const any=mine||t||d||g.rows[0],gap=t&&d&&num(t.score)&&num(d.score)?Math.abs(t.score-d.score):"";
     const old=g.rows.length-[t,d].filter(Boolean).length;
-    h+=`<tr><td><b>${esc(any.pid)}</b><br><span class="muted">${esc(g.t)} · ${esc(any.ts)}</span></td><td>${AREAS[g.a]?AREAS[g.a].n:""}</td><td>${esc(any.c)}${any.st?`<br><span class="muted">${esc(any.st)}</span>`:""}</td>
+    h+=`<tr><td><b>${esc(any.pid)}</b><br><span class="muted">${esc(g.t)} · ${esc(any.ts)}</span>${g.ex?`<br><span class="tag${exKind(g.ex)==="end"?" ok":""}">${esc(exTitle(g.ex))}</span>`:""}</td><td>${AREAS[g.a]?AREAS[g.a].n:""}</td><td>${esc(any.c)}${any.st?`<br><span class="muted">${esc(any.st)}</span>`:""}</td>
       <td>${t?t.score:""}</td><td>${d?d.score:""}</td><td>${gap}</td><td title="${esc(SUP[any.sc]||"")}">${any.sc}</td>
       <td>${esc(any.cm)}${old?`<br><span class="muted">${old} earlier version${old===1?"":"s"} kept</span>`:""}</td>
       <td>${g.t===CUR&&mine?`<button class="ghost" data-rev="${mine.id}" style="padding:2px 10px;font-size:.8rem">Correct mine</button>`:""}</td></tr>`});
@@ -1080,7 +1087,7 @@ function profileView(){
    <dl class="facts"><div><dt>Class</dt><dd>${l.cls}</dd></div><div><dt>Class teacher</dt><dd>${esc(TEACH[l.cls]||"")}</dd></div><div><dt>Age</dt><dd>${l.age!==null?l.age+" years":"—"}</dd></div><div><dt>Joined</dt><dd>${l.joined||"—"}</dd></div>
    <div><dt>Attendance</dt><dd>${l.att!==null?l.att+"%":"Not recorded"}</dd></div><div><dt>Guardian</dt><dd>${esc(l.guardian||"—")}</dd></div><div><dt>Guardian phone</dt><dd>${esc(l.phone||"—")}</dd></div><div><dt>Average score</dt><dd>${c?f1(avg(c))+" out of 5":"—"}</dd></div></dl>
    ${ME.role==="head"?(S.leave===l.id?`<p class="note watch" style="margin:8px 0">Mark ${esc(l.name)} as having left Matan? They disappear from the lists. Their records are kept. <button class="ghost" id="leaveyes" style="padding:2px 10px;font-size:.8rem">Yes, mark as left</button> <button class="ghost" id="leaveno" style="padding:2px 10px;font-size:.8rem">Cancel</button></p>`:`<button class="ghost" id="dpexp" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem" ${DP.busy===l.id?"disabled":""}>${DP.busy===l.id?"Preparing…":"Download everything about "+esc(l.name.split(" ")[0])}</button><button class="ghost" id="leavebtn" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">Mark as left school</button>`):""}${S.pmsg&&S.pmsg.id===l.id?`<div class="note ${S.pmsg.bad?"watch":"good"}" role="status" style="margin:8px 0 0">${esc(S.pmsg.t)}</div>`:""}
-   ${[0,1,2,3,4].every(a=>mineSaved(l,a))?`<span class="tag ok">${CUR} done</span>`:`<button class="primary" id="go" style="margin-top:8px">${[0,1,2,3,4].some(a=>mineSaved(l,a))?"Continue":"Start"} ${CUR} end-of-term exam</button>`}
+   ${[0,1,2,3,4].every(a=>mineSaved(l,a))?`<span class="tag ok">${CUR} done</span>`:`<button class="primary" id="go" style="margin-top:8px">${[0,1,2,3,4].some(a=>mineSaved(l,a))?"Continue":"Start"} ${endExam(l.cls)?esc(endExam(l.cls).title):CUR+" end-of-term exam"}</button>`}
    ${CHK_OK&&canEdit(l)?`<button class="ghost" id="gochk" style="margin-top:8px">Small check</button>`:""} ${has(l)?`<button class="ghost" id="gorep" style="margin-top:8px">Report card</button>`:""}</div></div>
   ${termPanel(l)}
   ${c?`<div class="panel"><h2>Latest scores</h2><p class="muted">${l.labels[l.labels.length-1]}</p>
@@ -1107,7 +1114,7 @@ function bindProfile(){
   $("back").onclick=()=>{S.view="list";S.rev=null;render()};
   bindSupport(l);bindPlan(l);bindTier(l);
   if(!l.loaded)return;
-  const go=$("go");if(go)go.onclick=()=>begin(l.id);
+  const go=$("go");if(go)go.onclick=()=>begin(l.id,endExam(l.cls)?endExam(l.cls).id:null);
   [["gochk",()=>beginCheck(l.id)],["gochk2",()=>beginCheck(l.id)],["gorep",()=>{S.rcls=l.cls;S.rsel=l.id;S.rterm=null;S.view="rep";render()}]].forEach(([id,f])=>{const e=$(id);if(e)e.onclick=f});
   const lb=$("leavebtn");if(lb)lb.onclick=()=>{S.leave=l.id;rr()};
   const dx=$("dpexp");if(dx)dx.onclick=()=>exportLearner(l.id).then(()=>{S.pmsg={id:l.id,t:DP.err||DP.msg,bad:!!DP.err};DP.err="";DP.msg="";rr()});
@@ -1161,7 +1168,7 @@ function bindProfile(){
     try{
       const r=l.log.find(x=>x.id===S.rev);
       await run(sb.from("assessment_records").insert({learner_id:l.id,term_id:r.tid,competency_id:r.cid,variant_id:r.vid,rater_id:ME.id,rater_role:r.role,
-        score:String(S.rg),support_code:r.sc,comment:S.rr.trim(),revision_of:r.id}));
+        score:String(S.rg),support_code:r.sc,comment:S.rr.trim(),revision_of:r.id,...(r.ex?{exam_id:r.ex,exam_item_id:r.xi||null}:{})}));
       S.rev=null;S.rg=undefined;S.rr="";
       await loadScores(l.id);await loadRecords(l);rr();
     }catch(e){fail(e)}finally{S.saving=false}};
@@ -1169,37 +1176,96 @@ function bindProfile(){
 
 /* ---------- assessment queue ---------- */
 function queueView(){
-  const c=pickCls(S.cls);
-  return `<p class="muted" style="margin-top:0">${CUR}. ${S.qmode==="check"&&CHK_OK?"Small check: pick a learner and an area, score a few questions and get a short insight. Small checks never change the graph or trend.":"End-of-term exam: call a learner, then assess them one area at a time. Only the exam feeds the graph, trend and report card."}</p>
-  ${CHK_OK?`<div class="tools"><button class="chip" data-qm="exam" aria-pressed="${S.qmode!=="check"}">End-of-term exam</button><button class="chip" data-qm="check" aria-pressed="${S.qmode==="check"}">Small check</button></div>`:""}
+  const c=pickCls(S.cls),chk=S.qmode==="check"&&CHK_OK,xs=qExams(c),e=chk?null:qExam(c),cnt=e&&e.kind!=="end";
+  const miss=cnt&&(!EX.items[e.id]||!EXR[e.id]),gave=miss&&GAVE["qx"+e.id],wait=miss&&!gave;
+  const card=l=>{if(!cnt)return `<span>${done(l)?"Assessed":prog(l)?`${prog(l)} of 5 areas`:"Not started"}</span><div class="bar"><i style="width:${prog(l)*20}%"></i></div>`;
+    const as=exAreas(e),n=wait?0:as.filter(a=>exAreaDone(l,e,a)).length;
+    return `<span>${gave?"Needs internet once to load this exam":wait?"…":n===as.length?"Assessed":n?`${n} of ${as.length} areas`:"Not started"}</span><div class="bar"><i style="width:${as.length?Math.round(100*n/as.length):0}%"></i></div>`};
+  return `<p class="muted" style="margin-top:0">${CUR}. ${chk?"Small check: pick a learner and an area, score a few questions and get a short insight. Small checks never change the graph or trend."
+    :e?`${esc(KIND[e.kind])} exam <b>${esc(e.title)}</b>: call a learner, then assess them one area at a time. ${e.kind==="end"?"End-of-term scores feed the graph, trend and report card.":"This exam does not change the report card: its results are on the exam’s page."}`
+    :"End-of-term exam from the question bank: call a learner, then assess them one area at a time. Only end-of-term scores feed the graph, trend and report card."}</p>
+  ${CHK_OK?`<div class="tools"><button class="chip" data-qm="exam" aria-pressed="${!chk}">Exam</button><button class="chip" data-qm="check" aria-pressed="${chk}">Small check</button></div>`:""}
   <div class="tools">${visCls().map(x=>`<button class="chip" data-c="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
-  <div class="grid">${L.filter(l=>l.cls===c).map(l=>`<button class="card" data-i="${l.id}">${av(l,56)}<div style="flex:1"><b>${esc(l.name)}</b><span>${done(l)?"Assessed":prog(l)?`${prog(l)} of 5 areas`:"Not started"}</span><div class="bar"><i style="width:${prog(l)*20}%"></i></div></div></button>`).join("")||'<p class="muted">No learners in this class yet.</p>'}</div>`;
+  ${!chk&&EXAM_OK?`<div class="tools"><span class="muted">Exam</span>${xs.map(x=>`<button class="chip" data-qex="${x.id}" aria-pressed="${!!e&&e.id===x.id}">${esc(KIND[x.kind])}: ${esc(x.title)}</button>`).join("")}
+    ${endExam(c)?"":`<button class="chip" data-qex="bank" aria-pressed="${!e}">Question bank (no exam)</button>`}</div>
+    ${xs.length?"":`<p class="muted" style="margin:0 0 8px">No approved exam for ${esc(c)} this term yet, so the whole question bank is used. Make one on the Exams page.</p>`}`:""}
+  <div class="grid">${L.filter(l=>l.cls===c).map(l=>`<button class="card" data-i="${l.id}">${av(l,56)}<div style="flex:1"><b>${esc(l.name)}</b>${card(l)}</div></button>`).join("")||'<p class="muted">No learners in this class yet.</p>'}</div>`;
 }
-async function begin(id){
-  const l=byId(id);
-  try{if(!l.loaded)await loadRecords(l);if(SUP_OK&&!l.sup)await loadSupport(l)}catch(e){return fail(e)}
-  const a=[0,1,2,3,4].find(i=>!mineSaved(l,i)),m=()=>[[],[],[],[],[]];
+/* ---------- assessing from an exam ---------- */
+// An approved exam (Exams page) gives the questions. Tier C children see each question's adapted version when one is written.
+// Scores are saved with exam_id and exam_item_id. Only End-of-term exams (and scores from the question bank) count for the
+// report card; the area_scores view in migration 15 leaves the others out.
+let EXR={};  // the scores saved for each exam, for the class list and the results table
+const exKind=id=>{const e=EX.list.find(x=>x.id===id);return e?e.kind:""};
+const exTitle=id=>{const e=EX.list.find(x=>x.id===id);return e?e.title:"Exam"};
+const endExam=c=>EXAM_OK&&CURID?EX.list.find(e=>e.cls===c&&e.term_id===CURID&&e.kind==="end"&&e.status==="approved")||null:null;
+const qExams=c=>EXAM_OK?EX.list.filter(e=>e.cls===c&&e.term_id===CURID&&e.status==="approved").sort((a,b)=>(b.kind==="end")-(a.kind==="end")):[];
+// the exam the class list uses: S.qex[class] is an exam id or "bank"
+function qExam(c){
+  const xs=qExams(c),q=S.qex=S.qex||{};let v=q[c];
+  if(v&&v!=="bank"&&!xs.some(e=>e.id===v))v=null;if(v==="bank"&&endExam(c))v=null;
+  if(!v)v=xs.length?xs[0].id:"bank";q[c]=v;return v==="bank"?null:xs.find(e=>e.id===v);
+}
+const exItems=e=>(EX.items[e.id]||[]).filter(i=>i.competency_id&&String(i.prompt||"").trim());
+// End-of-term exams cover all five areas (an area with no exam questions uses the question bank); other exams only their own areas
+const exAreas=(e,its)=>!e||e.kind==="end"?[0,1,2,3,4]:[...new Set((its||exItems(e)).map(i=>i.area))].sort((a,b)=>a-b);
+const exLive=(rows,r)=>!rows.some(x=>x.revision_of===r.id);
+const exAreaDone=(l,e,a)=>{const rows=EXR[e.id]||[],its=EX.items[e.id]||[];
+  return rows.some(r=>r.learner_id===l.id&&r.rater_role===myRole()&&exLive(rows,r)&&(its.find(i=>i.id===r.exam_item_id)||{}).area===a)};
+async function loadExamResults(id){
+  EXR[id]=await run(sb.from("assessment_records").select("id,learner_id,exam_item_id,competency_id,score,rater_role,rater_id,revision_of").eq("exam_id",id).range(0,4999));
+}
+// one exam question in the shape the assessment screen uses
+function exQ(l,e,i){
+  const c=ciById(i.curriculum_item_id),cm=COMP[i.competency_id]||{},ad=ADAPT_OK&&l.tier&&l.tier.confirmed==="C"&&String(i.adapted||"").trim()?i.adapted:"";
+  return {id:i.competency_id,va:i.variant_id||null,vb:null,xi:i.id,s:esc(i.shown||"💬"),a:ad||i.prompt,b:undefined,l:(ad&&i.adapted_look_for)||i.look_for||"Use your own judgement.",
+    t:ad||i.touch||"",st:c?c.strand||"":cm.st||"",sub:c?c.code+" "+c.name:"",c:c?c.code:(cm.code||""),ref:"",adv:!!ad,
+    src:(ad?"Adapted for Tier C · ":"")+esc(KIND[e.kind]+": "+e.title)};
+}
+const sQs=(l,s,A)=>{if(!s.ex)return QA(l.cls,A);const g=s.ex.its.filter(i=>i.area===A);
+  return g.length?g.map(i=>exQ(l,s.ex,i)):s.ex.kind==="end"?QA(l.cls,A).map(q=>({...q,fb:true})):[]};
+const sAreas=s=>exAreas(s.ex,s.ex&&s.ex.its);
+const sDone=(l,s,A)=>!s.ex||s.ex.kind==="end"?mineSaved(l,A)
+  :l.log.some(r=>r.ex===s.ex.id&&r.role===myRole()&&live(l,r)&&(r.xi?(s.ex.its.find(i=>i.id===r.xi)||{}).area===A:r.a===A));
+async function begin(id,exId){
+  const l=byId(id);let ex=null;
+  try{
+    if(!l.loaded)await loadRecords(l);if(SUP_OK&&!l.sup)await loadSupport(l);
+    const e=exId&&EX.list.find(x=>x.id===exId);
+    if(e){
+      if(!EX.items[e.id])await loadExamItems(e.id);if(!CIDONE)await ensureCurr().catch(()=>{});
+      const its=exItems(e);
+      if(!its.length)throw new Error(`“${e.title}” has no questions ready. Open it on the Exams page.`);
+      if(its.some(i=>!COMP[i.competency_id])){await loadQuestions();await loadRecords(l)}  // outcomes made for this exam since the page opened
+      ex={id:e.id,kind:e.kind,title:e.title,its};
+    }
+  }catch(e){return fail(e)}
+  const s0={ex},a=sAreas(s0).find(i=>!sDone(l,s0,i)),m=()=>[[],[],[],[],[]];
   if(a===undefined){S.sel=id;S.view="profile";render();return}
-  S.sess={id,area:a,qi:0,ad:m(),g:m(),n:m(),sc:m(),v:m(),present:false,finished:false,msg:""};S.view="assess";S.err="";render();
+  S.sess={id,ex,area:a,qi:0,ad:m(),g:m(),n:m(),sc:m(),v:m(),present:false,finished:false,msg:""};S.view="assess";S.err="";render();
 }
 
 /* ---------- live assessment ---------- */
 function assessView(){
-  const s=S.sess,l=byId(s.id),A=s.area,qs=QA(l.cls,A),fn=l.name.split(" ")[0],who=ME.role==="head"?"Director":"Teacher";
-  const nextL=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!done(x));
-  const tabs=`<div class="tabs" role="tablist" aria-label="Learning areas">${AR(l.cls).map(a=>`<button class="tab" role="tab" data-a="${a.k}" aria-selected="${a.k===A}" tabindex="${a.k===A?0:-1}">${mineSaved(l,a.k)?"✓ ":""}${a.n}</button>`).join("")}</div>`;
-  const head=`<div class="who"><div style="display:flex;gap:12px;align-items:center">${av(l,56)}<div><h2>Now assessing: ${esc(l.name)}</h2><span class="muted">${l.cls} · ${esc(TEACH[l.cls]||"")} · ${CUR} · scoring as ${who}</span></div></div><button class="ghost" id="toq">Back to class list</button></div>`;
+  const s=S.sess,l=byId(s.id),A=s.area,qs=sQs(l,s,A),fn=l.name.split(" ")[0],who=ME.role==="head"?"Director":"Teacher",ex=s.ex,mid=ex&&ex.kind!=="end",areas=sAreas(s);
+  const nextL=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!(mid?exAreas(ex,ex.its).every(a=>exAreaDone(x,{id:ex.id},a)):done(x)));
+  const tabs=`<div class="tabs" role="tablist" aria-label="Learning areas">${AR(l.cls).filter(a=>areas.includes(a.k)).map(a=>`<button class="tab" role="tab" data-a="${a.k}" aria-selected="${a.k===A}" tabindex="${a.k===A?0:-1}">${sDone(l,s,a.k)?"✓ ":""}${a.n}</button>`).join("")}</div>`;
+  const head=`<div class="who"><div style="display:flex;gap:12px;align-items:center">${av(l,56)}<div><h2>Now assessing: ${esc(l.name)}</h2><span class="muted">${l.cls} · ${esc(TEACH[l.cls]||"")} · ${CUR} · scoring as ${who}</span>${ex?`<br><span class="tag${mid?"":" ok"}">${esc(KIND[ex.kind])}: ${esc(ex.title)}</span>${mid?' <span class="muted">Does not change the report card.</span>':""}`:""}</div></div><button class="ghost" id="toq">Back to class list</button></div>`;
+  qs.forEach((q,i)=>{if(q.adv&&s.ad[A][i]===undefined)s.ad[A][i]=true});  // an adapted question counts as an adapted task
+  const fbNote=ex&&qs.length&&qs[0].fb?`<div class="note tip" role="note">“${esc(ex.title)}” has no questions for ${esc(AR(l.cls)[A].full)}, so the approved questions from the question bank are used for this area.</div>`:"";
+  const tcNote=ex&&ADAPT_OK&&l.tier&&l.tier.confirmed==="C"?(()=>{const g=ex.its.filter(i=>i.area===A),n=g.filter(i=>String(i.adapted||"").trim()).length;
+    return g.length?`<div class="note ${n===g.length?"good":"tip"}" role="note"><b>${esc(fn)} is in Tier C.</b> ${n?`${n} of ${g.length} question${g.length===1?" has":"s have"} an adapted version, shown here instead of the normal question.`:"No question in this area has an adapted version yet, so the normal questions show."} Adapt further if needed and choose a support level.</div>`:""})():"";
   if(s.finished)return `<div class="panel"><div class="who"><div style="display:flex;gap:12px;align-items:center">${av(l,56)}<h2>${esc(l.name)} is done</h2></div></div>
-   <p>All five areas are saved for ${esc(fn)} for ${CUR}.</p>
+   <p>${mid?`All ${areas.length} area${areas.length===1?"":"s"} of “${esc(ex.title)}” ${areas.length===1?"is":"are"} saved for ${esc(fn)}.`:`All five areas are saved for ${esc(fn)} for ${CUR}.`}</p>
    <button class="primary" id="toprof">Open profile</button> ${nextL?`<button class="ghost" id="nextl">Call next: ${esc(nextL.name)}</button>`:""} <button class="ghost" id="toq">Back to class list</button></div>`;
-  if(!qs.length)return head+tabs+accBanner(l)+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`<div class="panel"><p class="muted" style="margin:0">There are no approved questions for ${AR(l.cls)[A].full} in ${l.cls} yet. Add some in the Question bank, or pick another area.</p></div>`+(isSpecial(l)?"":xqPanel(l,A,s));
-  const q=qs[s.qi],g=s.g[A],au=((s.au=s.au||{})[A]=s.au[A]||{}),v=s.v[A][s.qi]||"A",txt=askText(l,q,v),saved=mineSaved(l,A),n=qs.length;
+  if(!qs.length)return head+tabs+accBanner(l)+fbNote+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`<div class="panel"><p class="muted" style="margin:0">There are no approved questions for ${AR(l.cls)[A].full} in ${l.cls} yet${ex?`, and “${esc(ex.title)}” has none for this area`:""}. Add some in the Question bank${ex?" or the exam":""}, or pick another area.</p></div>`+(isSpecial(l)?"":xqPanel(l,A,s));
+  const q=qs[s.qi],g=s.g[A],au=((s.au=s.au||{})[A]=s.au[A]||{}),v=s.v[A][s.qi]||"A",txt=askText(l,q,v),saved=sDone(l,s,A),n=qs.length;
   if(!saved)preNA(l,qs,g,au);
   if(s.present)return `<div class="stage present"><div class="big">${q.s}</div>${q.st?"":`<p class="ask">${esc(txt)}</p>${sightWarn(l,txt)}`}</div><button class="ghost" id="exitp">Back to grading</button>`;
   const idx=qs.map((_,i)=>i),graded=idx.filter(i=>g[i]!==undefined),missing=idx.filter(i=>g[i]===undefined),tn=graded.map(i=>g[i]).filter(num);
   const score=tn.length?Math.round(avg(tn)):null,sts={};
   qs.forEach((x,i)=>{if(x.st&&num(g[i]))(sts[x.st]=sts[x.st]||[]).push(g[i])});
-  return head+tabs+accBanner(l)+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`
+  return head+tabs+accBanner(l)+fbNote+tcNote+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`
   <div class="stage">${isSpecial(l)?`<p class="muted" style="margin:0 0 8px"><b>Common questions</b> (adapt them for ${esc(fn)} as needed)</p>`:""}<p class="muted" style="margin:0 0 8px">${AR(l.cls)[A].full} · Question ${s.qi+1} of ${n} · ${q.src}</p>
    ${q.st?`<p class="muted" style="margin:0 0 8px"><b>${esc(q.c)}</b> · ${esc(q.st)}${q.sub?" · "+esc(q.sub):""}${q.ref?" · "+esc(q.ref):""}</p>`:""}
    ${isBlind(l)&&!s.pic?`<p class="muted" style="margin:0 0 8px"><b>Picture hidden.</b> Read the question aloud and use real objects ${esc(fn)} can touch. <button class="ghost" id="showpic">Show picture</button></p>`:`<div class="big">${q.s}</div>`}<p class="ask">${esc(txt)}</p>${blindNote(l,q,g,au,s.qi)}
@@ -1209,11 +1275,12 @@ function assessView(){
    <p class="muted" style="margin:0 0 6px"><b>${who} score</b>. Your score is saved under your own login. The ${ME.role==="head"?"teacher":"director"} scores separately.</p>
    <div class="pick" role="group" aria-label="${who} score">${GR.map(x=>`<button class="${num(x)?"":"sm"}" data-v="${x}" aria-pressed="${g[s.qi]===x}">${x}</button>`).join("")}</div>
    <p class="rub muted">${g[s.qi]===undefined?"Choose a score from 0 to 5, or NA or DA.":num(g[s.qi])?`${g[s.qi]}: ${G[g[s.qi]]}`:`${g[s.qi]}: ${GL[g[s.qi]]}`}</p>
-   ${SUP_OK&&l.hasPlan?`<label class="muted" style="display:block;margin:8px 0"><input type="checkbox" id="adp" ${s.ad[A][s.qi]?"checked":""}> Task was adapted for this child</label>`:""}
+   ${q.adv?`<p class="muted" style="margin:8px 0 0">Normal question for the class: ${esc((s.ex.its.find(i=>i.id===q.xi)||{}).prompt||"")}</p>`:""}
+   ${SUP_OK&&(l.hasPlan||q.adv)?`<label class="muted" style="display:block;margin:8px 0"><input type="checkbox" id="adp" ${s.ad[A][s.qi]?"checked":""}> Task was adapted for this child</label>`:""}
    <div class="row2"><label class="muted">Support to give<br><select id="sc">${Object.keys(SUP).map(k=>`<option value="${k}" ${(s.sc[A][s.qi]||"R0")===k?"selected":""}>${k} · ${SUP[k]}</option>`).join("")}</select></label>
    <label class="muted" style="flex:1;min-width:220px">Comment (optional)<br><textarea id="qn" rows="2" style="width:100%" placeholder="What did you notice? For example, mixed up 5 and 6.">${esc(s.n[A][s.qi]||"")}</textarea></label></div>
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="ghost" id="prevq" ${s.qi===0?"disabled":""}>Previous question</button><button class="ghost" id="nextq" ${s.qi===n-1?"disabled":""}>Next question</button></div></div>
-  <div class="panel">${saved?`<p style="margin:0"><b>${AR(l.cls)[A].full}</b> is saved${ME.role==="head"?"":(l.cur[A]!==null?" as "+cell(l.cur[A]):"")}. Pick another area above.</p>`
+  <div class="panel">${saved?`<p style="margin:0"><b>${AR(l.cls)[A].full}</b> is saved${ME.role==="head"||mid?"":(l.cur[A]!==null?" as "+cell(l.cur[A]):"")}. Pick another area above.</p>`
    :`<p style="margin-top:0"><b>${AR(l.cls)[A].full}</b>: you have scored ${graded.length} of ${n} questions.${score!==null&&ME.role!=="head"?` The area score so far is ${cell(score)} <span class="muted">(average of your numeric scores, leaving out NA and DA)</span>.`:""}</p>
      ${Object.keys(sts).length&&ME.role!=="head"?`<p class="muted" style="margin:0 0 6px">By strand: ${Object.entries(sts).map(([k,x])=>`${k} ${f1(avg(x))}`).join(" · ")}</p>`:""}
      ${s.msg?`<div class="note watch">${esc(s.msg)}</div>`:""}
@@ -1221,13 +1288,15 @@ function assessView(){
      <button class="primary" id="done" style="margin-top:0">Done assessing ${AR(l.cls)[A].n}</button>`}</div>`+(isSpecial(l)?"":xqPanel(l,A,s));
 }
 async function finishArea(l,s,A){
-  const qs=QA(l.cls,A);
+  const qs=sQs(l,s,A);
   const at=new Date().toISOString();
   const rows=qs.map((q,i)=>({id:uuid(),entered_at:at,learner_id:l.id,term_id:CURID,competency_id:q.id,variant_id:(s.v[A][i]==="B"&&q.vb)?q.vb:q.va,rater_id:ME.id,rater_role:myRole(),
-    score:String(s.g[A][i]),support_code:s.sc[A][i]||"R0",comment:(s.n[A][i]||"").trim()||null,...(SUP_OK?{adapted:!!(s.ad&&s.ad[A][i])}:{})}));
+    score:String(s.g[A][i]),support_code:s.sc[A][i]||"R0",comment:(s.n[A][i]||"").trim()||null,...(SUP_OK?{adapted:!!(s.ad&&s.ad[A][i])}:{}),
+    ...(s.ex?{exam_id:s.ex.id,exam_item_id:q.xi||null}:{})}));
   const kept=await saveOrQueue({table:"assessment_records",op:"insert",rows,label:`${l.name}: ${AR(l.cls)[A].full} scores`});
   if(kept){obOverlayScores(l)}else{await loadScores(l.id);await loadRecords(l)}
-  const next=[0,1,2,3,4].find(i=>!mineSaved(l,i));
+  if(s.ex)(EXR[s.ex.id]=EXR[s.ex.id]||[]).push(...rows.map(r=>({id:r.id,learner_id:r.learner_id,exam_item_id:r.exam_item_id,competency_id:r.competency_id,score:r.score,rater_role:r.rater_role,rater_id:r.rater_id,revision_of:null})));
+  const next=sAreas(s).find(i=>!sDone(l,s,i));
   if(next===undefined)s.finished=true;else{s.area=next;s.qi=0;s.msg=""}
 }
 function bindAssess(){
@@ -1237,7 +1306,7 @@ function bindAssess(){
   on("toq",()=>{S.view="queue";S.sess=null;render()});
   on("toprof",()=>{S.sel=l.id;S.view="profile";S.sess=null;render()});
   on("goplan",()=>{S.sel=l.id;S.view="profile";S.sess=null;render()});
-  on("nextl",()=>{const n=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!done(x));begin(n.id)});
+  on("nextl",()=>{const ex=s.ex,mid=ex&&ex.kind!=="end",n=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!(mid?exAreas(ex,ex.its).every(a=>exAreaDone(x,{id:ex.id},a)):done(x)));if(n)begin(n.id,ex?ex.id:null)});
   on("showpic",()=>{s.pic=true;rr()});on("present",()=>{s.present=true;render()});on("exitp",()=>{s.present=false;render()});
   on("prevq",()=>{s.qi--;rr()});on("nextq",()=>{s.qi++;rr()});
   const qn=$("qn");if(qn)qn.oninput=()=>{s.n[A][s.qi]=qn.value};
@@ -1247,7 +1316,7 @@ function bindAssess(){
   document.querySelectorAll("[data-var]").forEach(b=>b.onclick=()=>{s.v[A][s.qi]=b.dataset.var;rr()});
   document.querySelectorAll(".pick button").forEach(b=>b.onclick=()=>{s.g[A][s.qi]=gv(b.dataset.v);s.msg="";rr()});
   on("done",async()=>{
-    const qs=QA(l.cls,A),missing=qs.map((_,i)=>i).filter(i=>s.g[A][i]===undefined);
+    const qs=sQs(l,s,A),missing=qs.map((_,i)=>i).filter(i=>s.g[A][i]===undefined);
     if(missing.length){s.qi=missing[0];s.msg=`Question ${missing[0]+1} still needs a score${missing.length>1?` (and ${missing.length-1} more)`:""}. Choose a score, or NA if you did not ask it.`;rr();return}
     if(ME.role!=="head"&&!qs.some((_,i)=>num(s.g[A][i]))){s.msg="Every question is NA or DA, so there is no score to save. Score at least one question from 0 to 5.";rr();return}
     if(S.saving)return;S.saving=true;
@@ -1692,7 +1761,25 @@ const KIND={opener:"Opener",mid:"Mid-term",end:"End-of-term"},EXST={draft:"Draft
 const EX={loaded:false,list:[],items:{},mode:"list",open:null,cls:"",allTerms:false,msg:"",err:"",
   form:{cls:"",kind:"mid",title:"",per:1,old:false,bank:true,instr:"",pick:{}}};
 const tierC=c=>L.filter(l=>l.cls===c&&l.tier&&l.tier.confirmed==="C");
-const canEditExam=e=>!!e&&(isAdmin()||(e.created_by===ME.id&&(e.status==="draft"||e.status==="submitted")));
+// once children have been assessed on an exam it is locked, so every child answered the same questions
+const exUsed=e=>!!(EXR[e.id]&&EXR[e.id].length);
+const canEditExam=e=>!!e&&!exUsed(e)&&(isAdmin()||(e.created_by===ME.id&&(e.status==="draft"||e.status==="submitted")));
+// results: each child's average per area (0 to 5, leaving out NA and DA), teacher scores; the director's are shown when there are no teacher scores
+function exResults(e){
+  const rows=EXR[e.id];if(!rows)return `<p class="muted">Loading the results…</p>`;
+  const its=EX.items[e.id]||[],as=exAreas(e,its),A=AR(e.cls),kids=L.filter(l=>l.cls===e.cls);
+  if(!rows.length)return `<p class="muted" style="margin:0">No child has been assessed on this exam yet.</p>`;
+  const areaOf=r=>{const i=its.find(x=>x.id===r.exam_item_id);return i?i.area:(COMP[r.competency_id]||{}).a};
+  const cellOf=(l,a)=>{const mine=rows.filter(r=>r.learner_id===l.id&&exLive(rows,r)&&areaOf(r)===a);
+    const pick=mine.some(r=>r.rater_role==="teacher")?mine.filter(r=>r.rater_role==="teacher"):mine,v=pick.map(r=>r.score).filter(x=>/^[0-5]$/.test(x)).map(Number);
+    return v.length?Math.round(avg(v)):pick.length?"NA":null};
+  const tab=kids.map(l=>({l,v:as.map(a=>cellOf(l,a))}));
+  const doneN=tab.filter(t=>t.v.every(x=>x!==null)).length,colAvg=k=>{const v=tab.map(t=>t.v[k]).filter(num);return v.length?f1(avg(v)):"—"};
+  return `<p class="muted" style="margin:0 0 6px">${doneN} of ${kids.length} children fully assessed. Each cell is the child’s average for that area, from 0 to 5.</p>
+   <div class="scroll"><table><thead><tr><th>Learner</th>${as.map(a=>`<th>${esc(A[a].n)}</th>`).join("")}</tr></thead><tbody>
+   ${tab.map(t=>`<tr><td>${esc(t.l.name)}${t.l.tier&&t.l.tier.confirmed==="C"?' <span class="tag">Tier C</span>':""}</td>${t.v.map(x=>`<td>${x===null?'<span class="muted">—</span>':num(x)?cell(x):x}</td>`).join("")}</tr>`).join("")}
+   <tr class="tot"><td><b>Class average</b></td>${as.map((_,k)=>`<td><b>${colAvg(k)}</b></td>`).join("")}</tr></tbody></table></div>`;
+}
 async function loadExamList(){
   return await run(sb.from("exams").select("id,cls,term_id,kind,title,instructions,status,created_by,approved_by,approved_at,created_at,updated_at").order("created_at",{ascending:false}).range(0,999));
 }
@@ -1782,7 +1869,10 @@ function examEditView(){
    <h2 style="margin:10px 0 2px">${esc(e.title)}</h2>
    <p class="muted" style="margin:0">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} question${its.length===1?"":"s"} · made by ${esc(STAFF[e.created_by]||"a staff member")}
     · <span class="tag ${e.status==="approved"?"ok":e.status==="submitted"?"warn":""}">${esc(EXST[e.status])}</span>${e.approved_by?` by ${esc(STAFF[e.approved_by]||"")}`:""}</p>
-   ${e.kind==="end"?`<p class="muted" style="margin:6px 0 0">End-of-term: the scores from this exam go on the report card.</p>`:""}
+   ${e.kind==="end"?`<p class="muted" style="margin:6px 0 0">End-of-term: the scores from this exam go on the report card.</p>`:`<p class="muted" style="margin:6px 0 0">${esc(KIND[e.kind])}: the scores show in the results below, not on the report card.</p>`}
+   ${e.status==="approved"&&e.term_id===CURID?`<p style="margin:8px 0 0"><button class="primary" id="ex_assess">Assess ${esc(e.cls)} with this exam</button></p>`:""}
+   ${exUsed(e)?`<div class="note tip">Children have been assessed on this exam, so its questions are locked: every child answers the same exam. To change it, make a copy.</div>`:""}
+   ${e.status==="approved"||e.status==="archived"?`<details class="panel" style="margin:12px 0 0" ${exUsed(e)?"open":""}><summary><b>Results</b></summary>${exResults(e)}</details>`:""}
    ${(()=>{const tc=tierC(e.cls),ad=its.filter(i=>String(i.adapted||"").trim()).length;
      if(!ADAPT_OK)return tc.length?`<div class="note watch">${tc.length} child${tc.length===1?"":"ren"} in ${esc(e.cls)} ${tc.length===1?"is":"are"} in Tier C. To give them an adapted version of each question, run <b>SQL/Migration 15 exam bank</b> again in Supabase.</div>`:"";
      return tc.length?`<div class="note ${ad<its.length?"tip":"good"}"><b>${tc.length} child${tc.length===1?"":"ren"} in Tier C</b> (${tc.map(l=>esc(l.name.split(" ")[0])).join(", ")}). Adapted versions written: <b>${ad} of ${its.length}</b>. Open “Adapted version for Tier C children” under a question to write one. When a Tier C child is assessed, the adapted version is shown; where there is none, the normal question is shown.</div>`:""})()}
@@ -1800,12 +1890,12 @@ function examEditView(){
    <div class="exbar">${ed?`<button class="primary" id="ex_save">Save changes</button>`:""}
     ${mineE&&e.status==="draft"?`<button class="primary" id="ex_submit">Send for approval</button>`:""}
     ${admin&&(e.status==="draft"||e.status==="submitted")?`<button class="primary" id="ex_approve">Approve</button>`:""}
-    ${admin&&(e.status==="submitted"||e.status==="approved")?`<button class="ghost" id="ex_return">Send back to draft</button>`:""}
+    ${admin&&(e.status==="submitted"||(e.status==="approved"&&!exUsed(e)))?`<button class="ghost" id="ex_return">Send back to draft</button>`:""}
     ${admin&&e.status==="approved"?`<button class="ghost" id="ex_archive">Archive</button>`:""}
     ${admin&&e.status==="archived"?`<button class="ghost" id="ex_unarchive">Bring back to the bank</button>`:""}
     ${e.status==="approved"||e.status==="archived"?`<button class="ghost" id="ex_copy">Make a copy for ${esc(CUR)}</button>`:""}
     <button class="ghost" id="ex_print">Print the exam</button>
-    ${(admin||mineE)&&e.status==="draft"?`<button class="ghost" id="ex_delete">Delete draft</button>`:""}</div></div>`;
+    ${(admin||mineE)&&e.status==="draft"&&!exUsed(e)?`<button class="ghost" id="ex_delete">Delete draft</button>`:""}</div></div>`;
 }
 // keep what was typed before the page is redrawn
 // The exam helper (api/ai-exam.js). It gets the class, the learning areas, the sub-strands, the questions' own text
@@ -1872,7 +1962,8 @@ async function exSaveItems(e){
     ...(ADAPT_OK?{adapted:i.adapted||null,adapted_look_for:i.adapted_look_for||null}:{})}));
   const had=await run(sb.from("exam_items").select("id").eq("exam_id",e.id));
   const gone=had.map(r=>r.id).filter(id=>!its.some(i=>i.id===id));
-  if(gone.length)await run(sb.from("exam_items").delete().in("id",gone));
+  if(gone.length){const {error}=await sb.from("exam_items").delete().in("id",gone);
+    if(error)throw error.code==="23503"?new Error("Children have already been assessed on a question you removed, so it cannot be removed. Make a copy of the exam to change it."):error}
   if(rows.length)await run(sb.from("exam_items").upsert(rows,{onConflict:"id"}));
   exInstr(e);await run(sb.from("exams").update({updated_at:new Date().toISOString(),instructions:e.instructions||null}).eq("id",e.id));
 }
@@ -1895,13 +1986,13 @@ function bindExams(){
   if(!EX.loaded&&!S.exLoading&&!GAVE.ex){S.exLoading=true;loadExams().then(()=>{S.exLoading=false;render()}).catch(er=>{S.exLoading=false;GAVE.ex=1;EX.loaded=true;fail(er)});return}
   if(EX.mode==="new"&&!CIDONE&&!S.ciTried2){S.ciTried2=true;ensureCurr().then(()=>{if(S.view==="exams")rr()})}
   if(EX.mode==="edit"&&EX.open&&!EX.items[EX.open]&&!S.exiLoading&&!GAVE["exi"+EX.open]){S.exiLoading=true;
-    Promise.all([loadExamItems(EX.open),CIDONE?0:ensureCurr()]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["exi"+EX.open]=1;fail(er)});return}
+    Promise.all([loadExamItems(EX.open),CIDONE?0:ensureCurr(),loadExamResults(EX.open)]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["exi"+EX.open]=1;fail(er)});return}
   const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
   const say=(m,bad)=>{EX.msg=bad?"":m;EX.err=bad?m:""};
   // list
   document.querySelectorAll("[data-exc]").forEach(b=>b.onclick=()=>{EX.cls=b.dataset.exc;say("");render()});
   const al=$("ex_all");if(al)al.onchange=()=>{EX.allTerms=al.checked;render()};
-  document.querySelectorAll("[data-exopen]").forEach(b=>b.onclick=()=>{EX.open=b.dataset.exopen;EX.mode="edit";say("");render()});
+  document.querySelectorAll("[data-exopen]").forEach(b=>b.onclick=()=>{EX.open=b.dataset.exopen;delete EX.items[EX.open];delete EXR[EX.open];EX.mode="edit";say("");render()});
   on("ex_new",()=>{EX.form={cls:EX.cls,kind:"mid",title:"",per:1,only:false,bank:true,instr:"",pick:{},fresh:true};EX.mode="new";say("");render()});
   // new exam form
   const f=EX.form,keepTitle=()=>{const t=$("exf_title");if(t)f.title=t.value};
@@ -1972,6 +2063,7 @@ function bindExams(){
     const [row]=await run(sb.from("exams").insert({cls:e.cls,term_id:CURID||null,kind:e.kind,title:`${e.cls} ${KIND[e.kind]} ${CUR}`,instructions:e.instructions||null,status:"draft",created_by:ME.id}).select("*"));
     EX.list.unshift(row);EX.items[row.id]=its.map(i=>({...i,id:uuid()}));EX.open=row.id;await exSaveItems(row)},"Copied as a new draft for this term. Edit it, then send it for approval."));
   on("ex_print",()=>{exGrab();printExam(e)});
+  on("ex_assess",()=>{S.qex=S.qex||{};S.qex[e.cls]=e.id;S.cls=e.cls;S.qmode="exam";S.view="queue";S.err="";render()});
 }
 
 /* ---------- staff sign-in with a QR code ---------- */
@@ -3016,7 +3108,11 @@ function render(){
   m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="scan"?scanView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="exams"?examsView():S.view==="check"?checkView():teachView());
   const dm=$("dismiss");if(dm)dm.onclick=()=>{S.err="";render()};
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
-  if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i))}
+  if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".chip[data-qex]").forEach(b=>b.onclick=()=>{S.qex=S.qex||{};S.qex[pickCls(S.cls)]=b.dataset.qex;render()});
+    const qe=S.qmode==="check"&&CHK_OK?null:qExam(pickCls(S.cls));
+    m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i,qe?qe.id:null));
+    if(qe&&qe.kind!=="end"&&(!EX.items[qe.id]||!EXR[qe.id])&&!S.qxLoading&&!GAVE["qx"+qe.id]){S.qxLoading=true;
+      Promise.all([EX.items[qe.id]?0:loadExamItems(qe.id),EXR[qe.id]?0:loadExamResults(qe.id)]).then(()=>{S.qxLoading=false;if(S.view==="queue")rr()}).catch(e=>{S.qxLoading=false;GAVE["qx"+qe.id]=1;fail(e)})}}
   if(S.view==="check"){bindCheck();bindTabs()}
   if(S.view==="cov"){bindCov();bindTabs();if(COV_OK&&!CIDONE&&!S.covLoading&&!GAVE.cov){S.covLoading=true;loadCurr().then(()=>{S.covLoading=false;render()}).catch(e=>{S.covLoading=false;GAVE.cov=1;fail(e)})}}
   if(S.view==="rep"){bindRep();ensureRep()}

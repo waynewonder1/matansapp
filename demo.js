@@ -156,13 +156,52 @@
       T.curriculum_coverage.push({ id: uid(), item_id: i.id, term_id: terms[ti].id, taught_on: day(daysAgo(ago)), taught_by: TEACHER[cls], note: null, created_at: iso(daysAgo(ago)) }); });
   }));
 
+  /* sample exams: an approved PP1 Mid-term with some children assessed, and a PG Opener waiting for approval */
+  const exComp = (it) => {
+    let c = T.competencies.find((x) => x.curriculum_item_id === it.id && x.source === "exam");
+    if (c) return c.id;
+    const AN = it.cls === "PG" ? ["Language and Early Literacy", "Early Mathematical Activities", "Environmental Exploration", "Creative and Physical Activities", "Personal, Social and Values Education"]
+      : ["Language Activities", "Mathematical Activities", "Environmental Activities", "Creative Activities", "Christian Religious Education"];
+    const area = T.learning_areas.find((x) => x.name === AN[it.area]);
+    c = { id: Math.max(0, ...T.competencies.map((x) => +x.id || 0)) + 1, code: "EX-" + it.cls + "-A" + it.area + "-" + it.code, class_id: CLS[it.cls],
+      area_id: area ? area.id : null, strand: it.strand, sub_strand: it.code + " " + it.name, description: it.name, curriculum_ref: "Curriculum design, sub-strand " + it.code, source: "exam", curriculum_item_id: it.id };
+    T.competencies.push(c); return c.id;
+  };
+  const ASK = [
+    ["🗣️", (n) => `Tell me about ${n}. What can you say?`, "Speaks a clear sentence about the topic.", (n) => `Hold a real object about ${n}. Ask: What is this? Accept a word, a sign or a touch.`, "Names, signs or touches the right object."],
+    ["🔢", (n) => `Here are some bottle tops. Show me ${n}.`, "Does the task with the bottle tops correctly.", (n) => "Put 3 bottle tops in the child's hand. Ask: How many? Count together by touch.", "Counts the 3 bottle tops by touch."],
+    ["🌱", (n) => `Show me or tell me one thing about ${n}.`, "Gives one true idea or shows it.", (n) => `Give a real leaf or cup to hold. Ask one yes/no question about ${n}.`, "Answers the yes/no question correctly."],
+    ["🎨", (n) => `Let's do ${n} together. Your turn now.`, "Joins in and copies the action.", (n) => "Guide the child's hands through the action once, then let them try.", "Tries the action with little help."],
+    ["🙏", (n) => `What do we do for ${n}? Show me.`, "Shows or says the right action.", (n) => "Hold the child's hands and do the action together. Ask: Again?", "Repeats the action with the teacher."],
+  ];
+  const mkExam = (cls, kind, title, status, perArea, by) => {
+    const e = { id: uid(), cls, term_id: CUR.id, kind, title, instructions: "Made-up sample: simple words, real objects.", status, created_by: by,
+      approved_by: status === "approved" ? STAFF.head.id : null, approved_at: status === "approved" ? iso(daysAgo(20)) : null, created_at: iso(daysAgo(25)), updated_at: iso(daysAgo(20)) };
+    T.exams.push(e);
+    const taught = new Set(T.curriculum_coverage.map((c) => c.item_id)), items = [];
+    [0, 1, 2, 3, 4].forEach((a) => order.filter((i) => i.cls === cls && i.area === a && taught.has(i.id)).slice(0, perArea).forEach((it) => {
+      const q = ASK[a], nm = it.name.toLowerCase();
+      items.push({ id: uid(), exam_id: e.id, sort: items.length, area: a, curriculum_item_id: it.id, competency_id: exComp(it), variant_id: null, shown: q[0],
+        prompt: q[1](nm), look_for: q[2], touch: null, source: a === 2 ? "teacher" : "ai", adapted: q[3](nm), adapted_look_for: q[4] });
+    }));
+    T.exam_items.push(...items); return { e, items };
+  };
+  const mid = mkExam("PP1", "mid", "PP1 Mid-term (sample)", "approved", 2, TEACHER.PP1);
+  mkExam("PG", "opener", "PG Opener (sample)", "submitted", 1, TEACHER.PG);
+  kids.filter((k) => k.cls === "PP1" && k.i < 5).forEach((k) => mid.items.forEach((it, qi) => {
+    const sc = Math.max(1, Math.min(5, Math.round(k.ability + 0.4 + (rnd() - 0.5) * 1.4))), when = daysAgo(12); when.setHours(9 + (qi % 6));
+    T.assessment_records.push({ id: uid(), public_id: "R" + String(++seq).padStart(6, "0"), learner_id: k.id, term_id: CUR.id, competency_id: it.competency_id, variant_id: null,
+      rater_id: TEACHER.PP1, rater_role: "teacher", score: String(sc), support_code: sc <= 2 ? "R1" : "R0", comment: null, revision_of: null, entered_at: iso(when),
+      adapted: k.first === "Kito", exam_id: mid.e.id, exam_item_id: it.id });
+  }));
+
   /* ---------------- a small stand-in for the Supabase database ---------------- */
   const NOID = new Set(["matan_secrets", "matan_settings", "attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
   const INTID = new Set(["classes", "learning_areas", "terms", "competencies", "audit_log", "erasure_log"]);
   const DEF = {
     question_variants: { status: "pending", touch_status: "pending", created_at: "now" }, competencies: { source: "curriculum" },
     learners: { active: true, photo_consent: false }, staff: { active: true },
-    assessment_records: { support_code: "R0", adapted: false, entered_at: "now", revision_of: null, comment: null },
+    assessment_records: { support_code: "R0", adapted: false, entered_at: "now", revision_of: null, comment: null, exam_id: null, exam_item_id: null },
     attendance: { late: false }, learner_goals: { status: "active", source: "teacher", created_at: "now" },
     learner_questions: { status: "proposed", source: "ai", created_at: "now" }, follow_up_actions: { status: "open", created_at: "now" },
     learner_support_profiles: { pathway: "regular_adapted", created_at: "now", updated_at: "now" }, learner_needs: { active: true, recorded_on: "today", created_at: "now" },
@@ -184,18 +223,19 @@
   // The two score views, worked out from the records the same way the database does.
   const live = (r) => !T.assessment_records.some((x) => x.revision_of === r.id);
   const num05 = (s) => /^[0-5]$/.test(String(s));
+  const counts = (r) => !r.exam_id || (T.exams.find((e) => e.id === r.exam_id) || {}).kind === "end";
   const VIEWS = {
     area_scores() {
       const comp = {}; T.competencies.forEach((c) => (comp[c.id] = c));
       const g = {};
-      T.assessment_records.filter((r) => r.rater_role === "teacher" && num05(r.score) && live(r) && comp[r.competency_id]).forEach((r) => {
+      T.assessment_records.filter((r) => r.rater_role === "teacher" && num05(r.score) && live(r) && counts(r) && comp[r.competency_id]).forEach((r) => {
         const k = r.learner_id + "|" + r.term_id + "|" + comp[r.competency_id].area_id;
         (g[k] = g[k] || { learner_id: r.learner_id, term_id: r.term_id, area_id: comp[r.competency_id].area_id, s: [] }).s.push(+r.score);
       });
       return Object.values(g).map((x) => ({ learner_id: x.learner_id, term_id: x.term_id, area_id: x.area_id, score: Math.round(x.s.reduce((a, b) => a + b, 0) / x.s.length), questions_scored: x.s.length }));
     },
     rater_agreement() {
-      const out = [], recs = T.assessment_records.filter((r) => num05(r.score) && live(r));
+      const out = [], recs = T.assessment_records.filter((r) => num05(r.score) && live(r) && counts(r));
       recs.filter((t) => t.rater_role === "teacher").forEach((t) => recs.filter((d) => d.rater_role === "director" && d.learner_id === t.learner_id && d.term_id === t.term_id && d.competency_id === t.competency_id)
         .forEach((d) => out.push({ learner_id: t.learner_id, term_id: t.term_id, competency_id: t.competency_id, teacher_score: +t.score, director_score: +d.score, gap: Math.abs(+t.score - +d.score) })));
       return out;

@@ -54,6 +54,8 @@ Nothing is sent unless the guardian's **AI consent** is recorded for that child.
 | Question bank drafts | Curriculum outcome text only | Anything about a child |
 | Exam helper (Exams tab, added 30 Nov 2026) | Class, learning areas, curriculum sub-strands, the exam's own questions, the teacher's instructions | Anything about a child |
 
+Assessing a class from an exam (added 30 Nov 2026) sends nothing to the AI. The scores are ordinary assessment records, with the exam they belong to (`exam_id`, `exam_item_id`). The same access rules apply as for every other score. The adapted version for a Tier C child is chosen in the browser from the child's confirmed tier; the tier is not stored in the exam.
+
 **Fixed in this update:** teacher comments (learner summary) and goal or question text (monthly plans) could have contained a child's name typed by a teacher. The server now looks up the child's and guardians' names and removes them, along with phone, email and ID numbers, before anything goes to Gemini (`api/_privacy.js`). The doctor's report already had names removed in the browser; the server now does it again.
 
 **Still true:** a doctor's report can mention a hospital, a doctor or a date. These are not removed. The report is health data, so it is sent only with consent (see A3).
