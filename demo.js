@@ -356,7 +356,10 @@
       if (b.action === "create") { const id = newId(); T.staff.push({ id, name: b.name, role: b.role, phone: b.phone || null, active: true });
         if (b.class_name) { const c = T.classes.find((x) => x.name === b.class_name); if (c) c.teacher_id = id; }
         return reply(200, { id, email: b.email, password: "demo-pass-1234" }); }
-      if (b.action === "reset_password") return reply(200, { password: "demo-pass-5678" });
+      if (b.action === "reset_password") {
+        if (b.password && String(b.password).length < 8) return reply(400, { error: "The password must be at least 8 characters." });
+        return reply(200, { password: b.password || "demo-pass-5678" });
+      }
       return reply(400, { error: "Unknown action." });
     },
   };

@@ -71,7 +71,10 @@ module.exports = async function handler(req, res) {
     if (body.action === "reset_password") {
       const id = String(body.staff_id || "");
       if (!/^[0-9a-fA-F-]{36}$/.test(id)) return send(400, { error: "Missing staff member." });
-      const password = newPassword();
+      // the director's own choice (at least 8 characters), or a new random one
+      const chosen = clip(body.password, 72);
+      if (chosen && chosen.length < 8) return send(400, { error: "The password must be at least 8 characters." });
+      const password = chosen || newPassword();
       const r = await call("/auth/v1/admin/users/" + id, { method: "PUT", key: service, body: { password } });
       if (!r.ok) return send(502, { error: "The password could not be changed." });
       return send(200, { password });

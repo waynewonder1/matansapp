@@ -2038,6 +2038,10 @@ const clsOf=id=>CLASSES.find(c=>TEACHID[c]===id)||"";
 // The result of Save or New password, shown next to the buttons that were pressed.
 function staffRowNote(r){
   const x=SD.row;if(!x||x.id!==r.id||x.busy)return "";
+  if(x.form)return `<div class="note tip" style="margin:8px 0 0"><label><b>New password for ${esc(r.name)}</b><br>
+    <input type="text" id="spw_val" autocomplete="off" spellcheck="false" placeholder="At least 8 characters" style="max-width:260px"></label>
+    <button class="primary" id="spw_go" style="margin:6px 0 0">Set password</button> <button class="ghost" data-rowdone="1">Cancel</button>
+    <br><span class="muted">Type the password you want, or leave it empty and the app makes one. Their old password stops working straight away.</span>${x.bad?`<div class="note watch" role="alert" style="margin:6px 0 0">${esc(x.bad)}</div>`:""}</div>`;
   if(x.err)return `<div class="note watch" role="alert" style="margin:8px 0 0">${esc(x.err)}</div>`;
   if(x.pw)return `<div class="note tip" role="status" style="margin:8px 0 0"><b>New password for ${esc(r.name)}:</b> <code>${esc(x.pw)}</code><br><span class="muted">Their old password no longer works. Write this down and give it to them now. It is not shown again, and they can change it after they sign in.</span> <button class="ghost" data-rowdone>Done</button></div>`;
   return `<div class="note good" role="status" style="margin:8px 0 0">${esc(x.msg)}</div>`;
@@ -2089,11 +2093,15 @@ function bindStaff(){
     finally{S.saving=false;render()}});
   document.querySelectorAll("[data-spw]").forEach(b=>b.onclick=async()=>{
     const id=b.dataset.spw,row=SD.rows.find(r=>r.id===id);if(!row||S.saving)return;
-    if(!confirm(`Make a new password for ${row.name}? Their old password will stop working straight away.`))return;
-    S.saving=true;SD.row={id,busy:"pw"};SD.msg="";render();
-    try{const j=await staffApi({action:"reset_password",staff_id:id});SD.row={id,pw:j.password};S.err=""}
-    catch(e){SD.row={id,err:"No new password was made: "+(e.message||e)}}
-    finally{S.saving=false;render()}});
+    SD.row={id,form:true};SD.msg="";render();const f=$("spw_val");if(f)f.focus()});
+  const pg=$("spw_go");if(pg)pg.onclick=async()=>{
+    const id=SD.row&&SD.row.id,pw=(($("spw_val")||{}).value||"").trim();if(!id||S.saving)return;
+    if(pw&&pw.length<8){SD.row={id,form:true,bad:"The password must be at least 8 characters."};render();return}
+    S.saving=true;SD.row={id,busy:"pw"};render();
+    try{const j=await staffApi({action:"reset_password",staff_id:id,...(pw?{password:pw}:{})});SD.row={id,pw:j.password};S.err=""}
+    catch(e){SD.row={id,err:"The password was not changed: "+(e.message||e)}}
+    finally{S.saving=false;render()}};
+  const pv=$("spw_val");if(pv)pv.onkeydown=e=>{if(e.key==="Enter"&&pg)pg.click()};
   document.querySelectorAll("[data-rowdone]").forEach(b=>b.onclick=()=>{SD.row=null;render()});
 }
 
