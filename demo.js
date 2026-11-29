@@ -364,6 +364,23 @@
       T.ai_insights.push({ id: newId(), learner_id: lid, term_id: CUR.id, content, model: "demo", generated_at: iso(new Date()), reviewed_by: null });
       return reply(200, content);
     },
+    async "ai-exam"(b) {
+      // canned exam helper: simple questions from the sub-strand names (nothing is sent anywhere)
+      const pic = { Language: "🗣️", Maths: "🔢", Mathematical: "🔢", Environmental: "🌱", Creative: "🎨", Christian: "🙏", Personal: "🤝" };
+      const emo = (a) => pic[Object.keys(pic).find((k) => String(a).startsWith(k))] || "💬";
+      const topic = (x) => String(x.sub_strand || "").replace(/^[\d.]+\s*/, "").toLowerCase();
+      if (b.mode === "revise") {
+        const n = +((/question\s*(\d+)/i.exec(b.instructions || "") || [])[1] || 1), q = (b.items || []).find((x) => x.id === n);
+        if (!q) return reply(200, { items: [], note: "Demo: no question with that number." });
+        return reply(200, { items: [{ id: n, shown: q.shown, prompt: "Point to the " + topic(q) + " picture. (Easier, one step.)", look_for: "Points to the right picture.", adapted: q.adapted, adapted_look_for: q.adapted_look_for }],
+          note: "Demo: made question " + n + " easier." });
+      }
+      return reply(200, { items: (b.items || []).map((x) => ({ id: x.id, shown: emo(x.area),
+        prompt: x.prompt || "Let's talk about " + topic(x) + ". Show me or tell me one thing you know about it.",
+        look_for: x.look_for || "Says or shows one clear thing about " + topic(x) + ".",
+        adapted: x.need_adapted ? "Give the child a real object linked to " + topic(x) + ". Ask a yes or no question about it." : "",
+        adapted_look_for: x.need_adapted ? "Answers yes or no, or holds up the right object." : "" })) });
+    },
     async staff(b) {
       if (b.action === "create") { const id = newId(); T.staff.push({ id, name: b.name, role: b.role, phone: b.phone || null, active: true });
         if (b.class_name) { const c = T.classes.find((x) => x.name === b.class_name); if (c) c.teacher_id = id; }

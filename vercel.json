@@ -20,6 +20,9 @@
   },
   "api/learners/[id]/insights.js": {
    "maxDuration": 30
+  },
+  "api/ai-exam.js": {
+   "maxDuration": 60
   }
  }
 }

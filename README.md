@@ -8,7 +8,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The whole website. No build step. |
 | `config.js` | Your Supabase address and public key. Keep your own copy. Leave `API_URL` as an empty string. |
-| `api/*.js` | Vercel functions that hold secrets: AI planning, tier suggestion, question drafting, report notes, staff logins. |
+| `api/*.js` | Vercel functions that hold secrets: AI planning, tier suggestion, question drafting, exam helper, report notes, staff logins. |
 | `api/learners/[id]/insights.js` | The "Generate insights" button. |
 | `sql/` | Database migrations, run once each in the Supabase SQL Editor, in number order. |
 | `vercel.json` | Tells Vercel how long each function may run. |
@@ -105,6 +105,11 @@ This needs migration 15, run after 12 to 14.
    - set a picture (an emoji or a word), the question, and what to look for;
    - move, remove or add questions;
    - swap one for a bank question.
+3b. **Exam helper (AI):**
+   - On the new-exam form, add instructions (for example "simple words, use real objects"). Leave "Fill … using AI straight away" ticked, and the AI writes every question the question bank could not fill, plus adapted versions for Tier C children.
+   - In the editor, **Fill the empty questions with AI** does the same at any time.
+   - **Ask the AI** takes requests such as "make question 3 easier" or "add more counting".
+   - The AI (`api/ai-exam.js`) only receives the class, the learning areas, the sub-strands, the questions and your instructions, never anything about a child. Everything it writes is a draft that a person reads, and the exam is still approved by the director or senior teacher.
 4. **Approve it:** the teacher presses **Send for approval**. The director or senior teacher then **Approves** it, **Sends it back to draft**, or **Archives** it. Approved exams stay in the bank. **Make a copy** reuses one in a later term.
 5. **Print the exam:** gives a paper copy for the teacher's file.
 6. **Children in Tier C:** each question can have an **adapted version**: simpler words, real objects or touch, with its own "look for". The editor shows how many children in the class are in Tier C, and how many adapted versions are written. When a Tier C child is assessed, the adapted version is shown, or the normal question where none is written. (These columns were added to migration 15 on 30 Nov 2026: if you ran it before then, run it again.)

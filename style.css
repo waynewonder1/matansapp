@@ -276,3 +276,7 @@ body.clock-on .clk{margin-top:8vh}
 .exarea{border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:0 0 8px}
 .exadp{margin:6px 0;border-left:4px solid #b68a4e;padding:2px 0 2px 10px}
 .exadp summary{cursor:pointer;color:var(--muted);font-weight:600}
+/* the exam editor's buttons stay clear of the monthly-plans box; on phones the bar is not pinned */
+input::placeholder,textarea::placeholder{opacity:.55}
+body.exams-on .autoplan{bottom:96px}
+@media (max-width:600px){.exbar{position:static}body.exams-on .autoplan{bottom:12px;left:12px;right:12px;width:auto}}

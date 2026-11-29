@@ -1752,7 +1752,9 @@ function examNewView(){
    ${(()=>{const n=allItems(f.cls).filter(i=>f.pick[i.id]&&!taughtWhen(i)).length;return n?`<div class="note tip">${n} ticked sub-strand${n===1?" has":"s have"} not been marked as taught yet. That is allowed: check the children have learned ${n===1?"it":"them"}.</div>`:""})()}
    <p style="margin:12px 0 0"><label class="muted">Questions per sub-strand <select id="exf_per">${[1,2,3].map(n=>`<option ${f.per===n?"selected":""}>${n}</option>`).join("")}</select></label>
     <label class="muted" style="margin-left:12px"><input type="checkbox" id="exf_bank" ${f.bank?"checked":""}> Use matching approved questions from the question bank</label></p>
-   <p class="muted" style="margin:6px 0 0">Questions with no bank match are left empty for you to write (in step C the AI will draft them).</p>
+   <p style="margin:10px 0 0"><label class="muted">Instructions for the AI (optional)<br><textarea id="exf_instr" rows="2" style="width:100%;max-width:640px" placeholder="For example: simple words, use real objects, include 2 counting questions">${esc(f.instr||"")}</textarea></label></p>
+   <p style="margin:6px 0 0"><label class="muted"><input type="checkbox" id="exf_ai" ${f.ai!==false?"checked":""}> Fill the questions with no bank match using AI straight away${ADAPT_OK&&tierC(f.cls).length?", with adapted versions for Tier C":""}</label></p>
+   <p class="muted" style="margin:4px 0 0">You can also write or change any question yourself afterwards. The AI never sees anything about a child.</p>
    <p><button class="primary" id="exf_go" ${Object.values(f.pick).some(Boolean)?"":"disabled"}>Create the exam</button> <button class="ghost" id="exf_cancel">Cancel</button></p>
    ${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}</div>`;
 }
@@ -1763,7 +1765,7 @@ function examEditView(){
   const sub=i=>{const c=ciById(i.curriculum_item_id);return c?`${c.code} ${c.name}`:""};
   const q=(i,n)=>`<div class="exq" data-exi="${i.id}"><div class="exq-h"><b>Question ${n}</b> <span class="muted">${esc(sub(i))}</span> <span class="tag">${i.source==="bank"?"Question bank":i.source==="ai"?"AI draft":"Written by staff"}</span>
      ${ed?`<span style="margin-left:auto;white-space:nowrap"><button class="ghost sm" data-exup="${i.id}" aria-label="Move up">↑</button> <button class="ghost sm" data-exdn="${i.id}" aria-label="Move down">↓</button> <button class="ghost sm" data-exrm="${i.id}">Remove</button></span>`:""}</div>
-    ${ed?`<div class="exq-f"><label class="muted">Picture<br><input type="text" data-exs="${i.id}" value="${esc(i.shown||"")}" maxlength="40" style="width:6em" placeholder="🍎"></label>
+    ${ed?`<div class="exq-f"><label class="muted">Picture<br><input type="text" data-exs="${i.id}" value="${esc(i.shown||"")}" maxlength="40" style="width:6em" placeholder="e.g. 🍎"></label>
      <label class="muted" style="flex:1;min-width:220px">Question (what the teacher says)<br><textarea data-exp="${i.id}" rows="2" style="width:100%">${esc(i.prompt||"")}</textarea></label>
      <label class="muted" style="flex:1;min-width:200px">Look for<br><textarea data-exl="${i.id}" rows="2" style="width:100%">${esc(i.look_for||"")}</textarea></label></div>
      ${ADAPT_OK?`<details class="exadp" ${i.adapted?"open":""}><summary>Adapted version for Tier C children${i.adapted?" ✓":""}</summary><div class="exq-f">
@@ -1784,6 +1786,14 @@ function examEditView(){
    ${(()=>{const tc=tierC(e.cls),ad=its.filter(i=>String(i.adapted||"").trim()).length;
      if(!ADAPT_OK)return tc.length?`<div class="note watch">${tc.length} child${tc.length===1?"":"ren"} in ${esc(e.cls)} ${tc.length===1?"is":"are"} in Tier C. To give them an adapted version of each question, run <b>SQL/Migration 15 exam bank</b> again in Supabase.</div>`:"";
      return tc.length?`<div class="note ${ad<its.length?"tip":"good"}"><b>${tc.length} child${tc.length===1?"":"ren"} in Tier C</b> (${tc.map(l=>esc(l.name.split(" ")[0])).join(", ")}). Adapted versions written: <b>${ad} of ${its.length}</b>. Open “Adapted version for Tier C children” under a question to write one. When a Tier C child is assessed, the adapted version is shown; where there is none, the normal question is shown.</div>`:""})()}
+   ${ed?(()=>{const tc=ADAPT_OK?tierC(e.cls).length:0,noAd=its.filter(i=>!String(i.adapted||"").trim()).length;
+     return `<div class="exai"><h3 style="margin:0 0 6px">Exam helper (AI)</h3>
+      <label class="muted">Instructions for the AI (kept with the exam)<br><textarea id="exi_instr" rows="2" style="width:100%" placeholder="For example: simple words, use real objects, include 2 counting questions">${esc(e.instructions||"")}</textarea></label>
+      <p style="margin:6px 0">${empty?`<button class="primary" id="exi_fill" ${EX.ai?"disabled":""}>Fill the ${empty} empty question${empty===1?"":"s"} with AI</button>`:""}
+       ${tc&&noAd?`${empty?`<label class="muted"><input type="checkbox" id="exi_ad" ${EX.adOn!==false?"checked":""}> Also write adapted versions for Tier C</label>`:`<button class="ghost" id="exi_adonly" ${EX.ai?"disabled":""}>Write the ${noAd} missing Tier C adapted version${noAd===1?"":"s"} with AI</button>`}`:""}</p>
+      <p style="margin:6px 0;display:flex;gap:8px;flex-wrap:wrap"><input type="text" id="exi_ask" placeholder="Ask for a change, e.g. Make question 3 easier" style="flex:1;min-width:220px"> <button class="ghost" id="exi_rev" ${EX.ai||!its.length?"disabled":""}>Ask the AI</button></p>
+      ${EX.ai?`<p class="toast" role="status">${esc(EX.ai)}</p>`:""}
+      <p class="muted" style="margin:4px 0 0">The AI only sees the curriculum sub-strands, the questions and your instructions, never anything about a child. Read every question before sending the exam for approval.</p></div>`})():""}
    ${empty?`<div class="note tip">${empty} question${empty===1?" is":"s are"} still empty. Write ${empty===1?"it":"them"} (or remove ${empty===1?"it":"them"}) before sending for approval.</div>`:""}
    ${EX.msg?`<div class="note good" role="status">${esc(EX.msg)}</div>`:""}${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}
    ${body}
@@ -1798,6 +1808,52 @@ function examEditView(){
     ${(admin||mineE)&&e.status==="draft"?`<button class="ghost" id="ex_delete">Delete draft</button>`:""}</div></div>`;
 }
 // keep what was typed before the page is redrawn
+// The exam helper (api/ai-exam.js). It gets the class, the learning areas, the sub-strands, the questions' own text
+// and the teacher's instructions: never anything about a child.
+async function aiExamCall(body){
+  const {data}=await sb.auth.getSession();
+  const r=await fetch((CFG.API_URL||"")+"/api/ai-exam",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+(data&&data.session?data.session.access_token:"")},body:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(x){}
+  if(!r.ok)throw new Error(j.error||"The exam helper did not answer ("+r.status+"). Check that api/ai-exam.js is deployed on Vercel.");
+  return j;
+}
+const exToAI=(e,i,n,need)=>{const c=ciById(i.curriculum_item_id);return {id:n,area:AR(e.cls)[i.area].full,sub_strand:c?c.code+" "+c.name:"",strand:c?c.strand||"":"",
+  shown:i.shown||"",prompt:i.prompt||"",look_for:i.look_for||"",adapted:i.adapted||"",adapted_look_for:i.adapted_look_for||"",need_adapted:!!need}};
+function exInstr(e){const t=$("exi_instr");if(t)e.instructions=t.value.trim();return e.instructions||""}
+async function exAiFill(e,withAdapted){
+  exGrab();const its=EX.items[e.id],ins=exInstr(e);
+  const todo=its.map((i,k)=>({i,n:k+1})).filter(x=>!String(x.i.prompt||"").trim()||(withAdapted&&!String(x.i.adapted||"").trim()));
+  if(!todo.length){EX.msg="Nothing to fill: every question is written.";return}
+  let done=0,made=0,ad=0;
+  for(let k=0;k<todo.length;k+=10){
+    const part=todo.slice(k,k+10);EX.ai=`Writing questions with AI… ${done} of ${todo.length}`;rr();
+    const j=await aiExamCall({mode:"draft",class:e.cls,kind:e.kind,instructions:ins,items:part.map(x=>exToAI(e,x.i,x.n,withAdapted&&!String(x.i.adapted||"").trim()))});
+    exGrab();
+    (j.items||[]).forEach(q=>{const x=part.find(y=>y.n===q.id);if(!x)return;const i=x.i;
+      if(!String(i.prompt||"").trim()&&q.prompt){i.prompt=q.prompt;i.look_for=q.look_for||i.look_for||"";i.shown=i.shown||q.shown||"";i.source="ai";made++}
+      if(withAdapted&&!String(i.adapted||"").trim()&&q.adapted){i.adapted=q.adapted;i.adapted_look_for=q.adapted_look_for||"";ad++}});
+    done+=part.length;
+  }
+  EX.ai="";rr();await exSaveItems(e);  // redraw first: saving reads the boxes on screen
+  EX.msg=`The AI wrote ${made} question${made===1?"":"s"}${withAdapted?` and ${ad} adapted version${ad===1?"":"s"} for Tier C`:""}. Read each one and change anything that does not fit, then save.`;
+}
+async function exAiRevise(e,ask){
+  exGrab();const its=EX.items[e.id],ins=exInstr(e);
+  if(!ask){EX.err="Type what the AI should change.";return}
+  EX.ai="The AI is changing the exam…";rr();
+  const tc=ADAPT_OK&&tierC(e.cls).length>0,all=its.map((i,k)=>exToAI(e,i,k+1,tc));let changed=0,note="";
+  for(let k=0;k<all.length;k+=60){
+    const j=await aiExamCall({mode:"revise",class:e.cls,kind:e.kind,instructions:(ins?ins+"\n":"")+"Change now: "+ask,items:all.slice(k,k+60)});
+    exGrab();
+    (j.items||[]).forEach(q=>{const i=its[q.id-1];if(!i)return;
+      Object.assign(i,{shown:q.shown||i.shown,prompt:q.prompt,look_for:q.look_for||i.look_for});
+      if(tc&&q.adapted){i.adapted=q.adapted;i.adapted_look_for=q.adapted_look_for||i.adapted_look_for}
+      if(i.source==="bank"){i.source="ai";i.variant_id=null}else if(i.source!=="ai")i.source="ai";changed++});
+    if(j.note)note=j.note;
+  }
+  EX.ai="";rr();await exSaveItems(e);
+  EX.msg=changed?`${note?note+" ":""}${changed} question${changed===1?" was":"s were"} changed. Check ${changed===1?"it":"them"}, then save.`:(note||"The AI did not change anything. Try saying it another way.");
+}
 function exGrab(){
   const its=EX.open&&EX.items[EX.open];if(!its)return;
   its.forEach(i=>{const g=(a)=>document.querySelector(`[${a}="${i.id}"]`);const s1=g("data-exs"),p1=g("data-exp"),l1=g("data-exl");
@@ -1818,7 +1874,7 @@ async function exSaveItems(e){
   const gone=had.map(r=>r.id).filter(id=>!its.some(i=>i.id===id));
   if(gone.length)await run(sb.from("exam_items").delete().in("id",gone));
   if(rows.length)await run(sb.from("exam_items").upsert(rows,{onConflict:"id"}));
-  await run(sb.from("exams").update({updated_at:new Date().toISOString()}).eq("id",e.id));
+  exInstr(e);await run(sb.from("exams").update({updated_at:new Date().toISOString(),instructions:e.instructions||null}).eq("id",e.id));
 }
 async function exSetStatus(e,st){
   const ch={status:st,updated_at:new Date().toISOString()};
@@ -1854,6 +1910,8 @@ function bindExams(){
   document.querySelectorAll("[data-expick]").forEach(x=>x.onchange=()=>{keepTitle();f.pick[x.dataset.expick]=x.checked;rr()});
   const fp=$("exf_per");if(fp)fp.onchange=()=>{f.per=+fp.value};
   const fb=$("exf_bank");if(fb)fb.onchange=()=>{f.bank=fb.checked};
+  const fa=$("exf_ai");if(fa)fa.onchange=()=>{f.ai=fa.checked};
+  const fi=$("exf_instr");if(fi)fi.oninput=()=>{f.instr=fi.value};
   on("exf_alltick",()=>{keepTitle();allItems(f.cls).forEach(i=>{f.pick[i.id]=true});rr()});
   on("exf_taught",()=>{keepTitle();f.pick={};allItems(f.cls).filter(i=>taughtWhen(i)).forEach(i=>{f.pick[i.id]=true});rr()});
   const fo2=$("exf_only");if(fo2)fo2.onchange=()=>{keepTitle();f.only=fo2.checked;rr()};
@@ -1864,7 +1922,7 @@ function bindExams(){
     const chosen=allItems(f.cls).filter(i=>f.pick[i.id]);if(!chosen.length)return;
     S.saving=true;say("");
     try{
-      const [row]=await run(sb.from("exams").insert({cls:f.cls,term_id:CURID||null,kind:f.kind,title:(f.title||`${f.cls} ${KIND[f.kind]} ${CUR}`).trim(),status:"draft",created_by:ME.id}).select("*"));
+      const [row]=await run(sb.from("exams").insert({cls:f.cls,term_id:CURID||null,kind:f.kind,title:(f.title||`${f.cls} ${KIND[f.kind]} ${CUR}`).trim(),instructions:(f.instr||"").trim()||null,status:"draft",created_by:ME.id}).select("*"));
       const used=new Set(),items=[];
       chosen.forEach(ci=>{for(let k=0;k<f.per;k++){
         const b=f.bank?bankMatch(f.cls,ci,used):null;if(b)used.add(b.va);
@@ -1875,6 +1933,10 @@ function bindExams(){
       await exSaveItems(row);
       const nb=items.filter(i=>i.source==="bank").length;
       say(`Made a draft with ${items.length} question${items.length===1?"":"s"}: ${nb} from the question bank, ${items.length-nb} to write.`);
+      if(f.ai!==false&&items.length>nb){
+        S.saving=false;const tc=ADAPT_OK&&tierC(row.cls).length>0;
+        try{await exAiFill(row,tc)}catch(er){EX.ai="";say(`Made a draft with ${items.length} questions (${nb} from the bank). The AI could not fill the rest: ${(er&&er.message)||er} Use “Fill with AI” again, or write them yourself.`,true)}
+      }
     }catch(er){say("The exam was not made: "+((er&&er.message)||er),true)}
     finally{S.saving=false;render()}});
   // editor
@@ -1890,6 +1952,12 @@ function bindExams(){
   document.querySelectorAll("[data-exadd]").forEach(b=>b.onclick=()=>{exGrab();const a=+b.dataset.exadd,sel=document.querySelector(`[data-exaddsub="${a}"]`);
     const at=its.map(i=>i.area).lastIndexOf(a);its.splice(at+1,0,{id:uuid(),area:a,curriculum_item_id:sel?sel.value:null,competency_id:null,variant_id:null,shown:"",prompt:"",look_for:"",touch:null,source:"teacher"});rr()});
   const act=async(fn,ok)=>{if(S.saving)return;S.saving=true;say("");try{await fn();say(ok)}catch(er){say((er&&er.message)||String(er),true)}finally{S.saving=false;render()}};
+  const aiAct=async fn=>{if(S.saving||EX.ai)return;S.saving=true;say("");try{await fn()}catch(er){EX.ai="";say("The AI could not finish: "+((er&&er.message)||String(er))+" What it wrote so far is kept: press Save changes.",true)}finally{S.saving=false;EX.ai="";render()}};
+  const ad=$("exi_ad");if(ad)ad.onchange=()=>{EX.adOn=ad.checked};
+  on("exi_fill",()=>aiAct(()=>exAiFill(e,!!($("exi_ad")&&$("exi_ad").checked))));
+  on("exi_adonly",()=>aiAct(()=>exAiFill(e,true)));
+  on("exi_rev",()=>{const a=(($("exi_ask")||{}).value||"").trim();aiAct(()=>exAiRevise(e,a))});
+  const ask=$("exi_ask");if(ask)ask.onkeydown=ev=>{if(ev.key==="Enter")$("exi_rev").click()};
   const full=()=>{exGrab();const n=its.filter(i=>!String(i.prompt||"").trim()).length;if(n)throw new Error(`${n} question${n===1?" is":"s are"} still empty. Write or remove ${n===1?"it":"them"} first.`);if(!its.length)throw new Error("The exam has no questions.")};
   on("ex_save",()=>act(()=>exSaveItems(e),"Saved."));
   on("ex_submit",()=>act(async()=>{full();await exSaveItems(e);await exSetStatus(e,"submitted")},"Sent to the director and senior teacher for approval."));
@@ -2944,7 +3012,7 @@ function render(){
   $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.pmsg=null;DP.msg="";DP.err="";DP.del=null;if(b.dataset.t==="staff")DP.loaded=false;if(b.dataset.t==="exams"){EX.loaded=false;EX.mode="list";EX.open=null;EX.msg="";EX.err=""}S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
   applyPrefs();
   const err=S.err?`<div class="note watch" role="alert">${esc(S.err)} <button class="ghost" id="dismiss" style="padding:2px 10px;font-size:.8rem">Dismiss</button></div>`:"";
-  document.body.classList.toggle("kiosk-on",S.view==="kiosk");document.body.classList.toggle("clock-on",S.view==="clock");
+  document.body.classList.toggle("kiosk-on",S.view==="kiosk");document.body.classList.toggle("exams-on",S.view==="exams");document.body.classList.toggle("clock-on",S.view==="clock");
   m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="scan"?scanView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="exams"?examsView():S.view==="check"?checkView():teachView());
   const dm=$("dismiss");if(dm)dm.onclick=()=>{S.err="";render()};
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}

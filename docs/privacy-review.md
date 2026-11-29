@@ -52,6 +52,7 @@ Nothing is sent unless the guardian's **AI consent** is recorded for that child.
 | Learner summary | Class, age, attendance %, scores, short teacher comments **with names removed** | Name, guardian, phone |
 | Report and check notes | Class, scores, curriculum topics | Any free text |
 | Question bank drafts | Curriculum outcome text only | Anything about a child |
+| Exam helper (Exams tab, added 30 Nov 2026) | Class, learning areas, curriculum sub-strands, the exam's own questions, the teacher's instructions | Anything about a child |
 
 **Fixed in this update:** teacher comments (learner summary) and goal or question text (monthly plans) could have contained a child's name typed by a teacher. The server now looks up the child's and guardians' names and removes them, along with phone, email and ID numbers, before anything goes to Gemini (`api/_privacy.js`). The doctor's report already had names removed in the browser; the server now does it again.
 
