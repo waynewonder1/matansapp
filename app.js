@@ -45,7 +45,7 @@ const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Commu
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
 let SUP_OK=true,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
-let PRIV_OK=false,RET=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
+let PRIV_OK=false,RET=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false,ADAPT_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
 const PREF={size:0,hc:false};
@@ -171,6 +171,7 @@ async function probeSupport(){
     const la=st.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30"}catch(e){}
   CLOCK_OK=false;try{await run(sb.from("staff_attendance").select("time_out").limit(1));CLOCK_OK=true}catch(e){}
   EXAM_OK=false;try{await run(sb.from("exams").select("id").limit(1));await run(sb.from("exam_items").select("id").limit(1));EXAM_OK=true}catch(e){}
+  ADAPT_OK=false;if(EXAM_OK)try{await run(sb.from("exam_items").select("adapted,adapted_look_for").limit(1));ADAPT_OK=true}catch(e){}
   if(SUP_OK){try{await run(sb.from("learner_questions").select("id").limit(1));await run(sb.from("learner_goals").select("source").limit(1));AI_OK=true}catch(e){}}
   TIER_OK=false;MONTH_OK=false;
   if(AI_OK){try{await run(sb.from("learner_tiers").select("learner_id").limit(1));await run(sb.from("learner_reports").select("learner_id").limit(1));await run(sb.from("learner_questions").select("month,sub_strand").limit(1));await run(sb.from("learner_goals").select("month").limit(1));TIER_OK=true;MONTH_OK=true}catch(e){}}
@@ -1690,17 +1691,19 @@ function bindBackup(){
 const KIND={opener:"Opener",mid:"Mid-term",end:"End-of-term"},EXST={draft:"Draft",submitted:"Waiting for approval",approved:"Approved",archived:"Archived"};
 const EX={loaded:false,list:[],items:{},mode:"list",open:null,cls:"",allTerms:false,msg:"",err:"",
   form:{cls:"",kind:"mid",title:"",per:1,old:false,bank:true,instr:"",pick:{}}};
+const tierC=c=>L.filter(l=>l.cls===c&&l.tier&&l.tier.confirmed==="C");
 const canEditExam=e=>!!e&&(isAdmin()||(e.created_by===ME.id&&(e.status==="draft"||e.status==="submitted")));
 async function loadExamList(){
   return await run(sb.from("exams").select("id,cls,term_id,kind,title,instructions,status,created_by,approved_by,approved_at,created_at,updated_at").order("created_at",{ascending:false}).range(0,999));
 }
 async function loadExams(){EX.list=await loadExamList();EX.loaded=true}
 async function loadExamItems(id){
-  EX.items[id]=await run(sb.from("exam_items").select("id,exam_id,sort,area,curriculum_item_id,competency_id,variant_id,shown,prompt,look_for,touch,source").eq("exam_id",id).order("sort"));
+  EX.items[id]=await run(sb.from("exam_items").select("id,exam_id,sort,area,curriculum_item_id,competency_id,variant_id,shown,prompt,look_for,touch,source"+(ADAPT_OK?",adapted,adapted_look_for":"")).eq("exam_id",id).order("sort"));
 }
 // sub-strands ticked as taught for a class (this term, or every term)
-const taughtItems=(c,old)=>CIDONE?CI.filter(i=>i.cls===c&&COVR[i.id]&&(old||COVR[i.id].term_id===CURID)):[];
 const ciById=id=>CI.find(i=>i.id===id);
+const allItems=c=>CIDONE?CI.filter(i=>i.cls===c):[];
+const taughtWhen=i=>!COVR[i.id]?"":COVR[i.id].term_id===CURID?"now":"earlier";
 // the approved bank question that best fits a sub-strand (shared words), not already used in this exam
 function bankMatch(c,item,used){
   const words=t=>new Set(String(t||"").toLowerCase().match(/[a-z]{4,}/g)||[]),want=words(item.name+" "+(item.strand||""));
@@ -1731,17 +1734,22 @@ function examsView(){
 function examNewView(){
   const f=EX.form,vis=visCls();if(!vis.includes(f.cls))f.cls=EX.cls||vis[0];
   if(!CIDONE)return `<p class="muted">Loading the curriculum…</p>`;
-  const items=taughtItems(f.cls,f.old),A=AR(f.cls);
+  if(f.fresh){f.fresh=false;allItems(f.cls).filter(i=>taughtWhen(i)).forEach(i=>{f.pick[i.id]=true})}
+  const A=AR(f.cls);
   const def=`${f.cls} ${KIND[f.kind]} ${CUR}`;
   return `<div class="panel"><h2>New exam</h2>
    <div class="tools"><span class="muted">Class</span>${vis.map(x=>`<button class="chip" data-exfc="${x}" aria-pressed="${f.cls===x}">${x}</button>`).join("")}</div>
    <div class="tools"><span class="muted">Type</span>${Object.keys(KIND).map(k=>`<button class="chip" data-exfk="${k}" aria-pressed="${f.kind===k}">${KIND[k]}</button>`).join("")}</div>
    <p><label class="muted">Title<br><input type="text" id="exf_title" value="${esc(f.title||def)}" style="width:100%;max-width:420px"></label></p>
-   <h3 style="margin:14px 0 4px">Sub-strands taught (${items.length})</h3>
-   <p class="muted" style="margin:0 0 6px">Only sub-strands ticked as taught on the Curriculum page are listed. <label><input type="checkbox" id="exf_old" ${f.old?"checked":""}> Include earlier terms</label></p>
-   ${items.length?`<p style="margin:0 0 6px"><button class="ghost" id="exf_alltick">Tick all</button> <button class="ghost" id="exf_none">Clear</button></p>
-    ${A.map(a=>{const its=items.filter(i=>i.area===a.k);return its.length?`<h4 style="margin:10px 0 2px">${esc(a.full)}</h4>${its.map(i=>`<label class="acc" style="display:flex;gap:8px;padding:3px 0"><input type="checkbox" data-expick="${i.id}" ${f.pick[i.id]?"checked":""}><span><b>${esc(i.code)}</b> ${esc(i.name)}</span></label>`).join("")}`:""}).join("")}`
-    :`<div class="note tip">Nothing has been ticked as taught for ${esc(f.cls)} ${f.old?"":"this term "}yet. Tick sub-strands on the Curriculum page first${f.old?"":", or include earlier terms"}.</div>`}
+   <h3 style="margin:14px 0 4px">What the exam covers</h3>
+   <p class="muted" style="margin:0 0 6px">Tick any sub-strands. Those ticked as taught on the Curriculum page are marked, so it is easy to test what was taught.</p>
+   <div class="tools" style="margin-bottom:8px"><button class="ghost" id="exf_taught">Tick all taught</button> <button class="ghost" id="exf_alltick">Tick all</button> <button class="ghost" id="exf_none">Clear</button>
+    <label class="muted"><input type="checkbox" id="exf_only" ${f.only?"checked":""}> Show only taught</label></div>
+   ${A.map(a=>{const all=allItems(f.cls).filter(i=>i.area===a.k),taught=all.filter(i=>taughtWhen(i)),show=f.only?taught:all;
+     return `<div class="exarea"><h4 style="margin:0 0 4px">${esc(a.full)} <span class="muted">· ${taught.length} of ${all.length} taught</span></h4>
+      ${show.length?show.map(i=>{const tw=taughtWhen(i);return `<label class="acc" style="display:flex;gap:8px;padding:3px 0"><input type="checkbox" data-expick="${i.id}" ${f.pick[i.id]?"checked":""}><span><b>${esc(i.code)}</b> ${esc(i.name)} ${tw==="now"?'<span class="tag ok">Taught this term</span>':tw==="earlier"?'<span class="tag">Taught earlier</span>':""}</span></label>`}).join("")
+      :`<p class="muted" style="margin:0">Nothing ticked as taught here yet. Untick “Show only taught” to choose from all ${all.length}.</p>`}</div>`}).join("")}
+   ${(()=>{const n=allItems(f.cls).filter(i=>f.pick[i.id]&&!taughtWhen(i)).length;return n?`<div class="note tip">${n} ticked sub-strand${n===1?" has":"s have"} not been marked as taught yet. That is allowed: check the children have learned ${n===1?"it":"them"}.</div>`:""})()}
    <p style="margin:12px 0 0"><label class="muted">Questions per sub-strand <select id="exf_per">${[1,2,3].map(n=>`<option ${f.per===n?"selected":""}>${n}</option>`).join("")}</select></label>
     <label class="muted" style="margin-left:12px"><input type="checkbox" id="exf_bank" ${f.bank?"checked":""}> Use matching approved questions from the question bank</label></p>
    <p class="muted" style="margin:6px 0 0">Questions with no bank match are left empty for you to write (in step C the AI will draft them).</p>
@@ -1758,8 +1766,11 @@ function examEditView(){
     ${ed?`<div class="exq-f"><label class="muted">Picture<br><input type="text" data-exs="${i.id}" value="${esc(i.shown||"")}" maxlength="40" style="width:6em" placeholder="🍎"></label>
      <label class="muted" style="flex:1;min-width:220px">Question (what the teacher says)<br><textarea data-exp="${i.id}" rows="2" style="width:100%">${esc(i.prompt||"")}</textarea></label>
      <label class="muted" style="flex:1;min-width:200px">Look for<br><textarea data-exl="${i.id}" rows="2" style="width:100%">${esc(i.look_for||"")}</textarea></label></div>
+     ${ADAPT_OK?`<details class="exadp" ${i.adapted?"open":""}><summary>Adapted version for Tier C children${i.adapted?" ✓":""}</summary><div class="exq-f">
+       <label class="muted" style="flex:1;min-width:220px">Adapted question (simpler words, real objects or touch)<br><textarea data-exa="${i.id}" rows="2" style="width:100%" placeholder="For example: Give the child 3 real bottle tops. Ask: How many are there?">${esc(i.adapted||"")}</textarea></label>
+       <label class="muted" style="flex:1;min-width:200px">Look for<br><textarea data-exal="${i.id}" rows="2" style="width:100%">${esc(i.adapted_look_for||"")}</textarea></label></div></details>`:""}
      ${QA(e.cls,i.area).length?`<label class="muted">Swap for a bank question <select data-exswap="${i.id}"><option value="">Choose…</option>${QA(e.cls,i.area).map(b=>`<option value="${b.va}">${esc((b.sub?b.sub+": ":"")+b.a).slice(0,110)}</option>`).join("")}</select></label>`:""}`
-     :`<p style="margin:4px 0"><span class="big-sm">${esc(i.shown||"")}</span> ${esc(i.prompt||"")}</p>${i.look_for?`<p class="muted" style="margin:0">Look for: ${esc(i.look_for)}</p>`:""}`}</div>`;
+     :`<p style="margin:4px 0"><span class="big-sm">${esc(i.shown||"")}</span> ${esc(i.prompt||"")}</p>${i.look_for?`<p class="muted" style="margin:0">Look for: ${esc(i.look_for)}</p>`:""}${i.adapted?`<p style="margin:4px 0 0"><span class="tag">Tier C</span> ${esc(i.adapted)}${i.adapted_look_for?` <span class="muted">· Look for: ${esc(i.adapted_look_for)}</span>`:""}</p>`:""}`}</div>`;
   let n=0;
   const body=A.map(a=>{const g=its.filter(i=>i.area===a.k);const subs=[...new Set(g.map(i=>i.curriculum_item_id).filter(Boolean))];
     return g.length||ed?`<h3 style="margin:18px 0 6px">${esc(a.full)} <span class="muted">(${g.length})</span></h3>${g.map(i=>q(i,++n)).join("")}
@@ -1770,6 +1781,9 @@ function examEditView(){
    <p class="muted" style="margin:0">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} question${its.length===1?"":"s"} · made by ${esc(STAFF[e.created_by]||"a staff member")}
     · <span class="tag ${e.status==="approved"?"ok":e.status==="submitted"?"warn":""}">${esc(EXST[e.status])}</span>${e.approved_by?` by ${esc(STAFF[e.approved_by]||"")}`:""}</p>
    ${e.kind==="end"?`<p class="muted" style="margin:6px 0 0">End-of-term: the scores from this exam go on the report card.</p>`:""}
+   ${(()=>{const tc=tierC(e.cls),ad=its.filter(i=>String(i.adapted||"").trim()).length;
+     if(!ADAPT_OK)return tc.length?`<div class="note watch">${tc.length} child${tc.length===1?"":"ren"} in ${esc(e.cls)} ${tc.length===1?"is":"are"} in Tier C. To give them an adapted version of each question, run <b>SQL/Migration 15 exam bank</b> again in Supabase.</div>`:"";
+     return tc.length?`<div class="note ${ad<its.length?"tip":"good"}"><b>${tc.length} child${tc.length===1?"":"ren"} in Tier C</b> (${tc.map(l=>esc(l.name.split(" ")[0])).join(", ")}). Adapted versions written: <b>${ad} of ${its.length}</b>. Open “Adapted version for Tier C children” under a question to write one. When a Tier C child is assessed, the adapted version is shown; where there is none, the normal question is shown.</div>`:""})()}
    ${empty?`<div class="note tip">${empty} question${empty===1?" is":"s are"} still empty. Write ${empty===1?"it":"them"} (or remove ${empty===1?"it":"them"}) before sending for approval.</div>`:""}
    ${EX.msg?`<div class="note good" role="status">${esc(EX.msg)}</div>`:""}${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}
    ${body}
@@ -1787,7 +1801,8 @@ function examEditView(){
 function exGrab(){
   const its=EX.open&&EX.items[EX.open];if(!its)return;
   its.forEach(i=>{const g=(a)=>document.querySelector(`[${a}="${i.id}"]`);const s1=g("data-exs"),p1=g("data-exp"),l1=g("data-exl");
-    if(s1)i.shown=s1.value.trim();if(p1)i.prompt=p1.value.trim();if(l1)i.look_for=l1.value.trim()});
+    if(s1)i.shown=s1.value.trim();if(p1)i.prompt=p1.value.trim();if(l1)i.look_for=l1.value.trim();
+    const a1=g("data-exa"),b1=g("data-exal");if(a1)i.adapted=a1.value.trim();if(b1)i.adapted_look_for=b1.value.trim()});
 }
 async function exSaveItems(e){
   exGrab();const its=EX.items[e.id];
@@ -1797,7 +1812,8 @@ async function exSaveItems(e){
     i.competency_id=data;const c=ciById(i.curriculum_item_id);if(!COMP[data])COMP[data]={code:"EX-"+(c?c.code:""),a:i.area,st:c?c.strand||"":""};
   }
   const rows=its.map((i,k)=>({id:i.id,exam_id:e.id,sort:k,area:i.area,curriculum_item_id:i.curriculum_item_id||null,competency_id:i.competency_id||null,
-    variant_id:i.variant_id||null,shown:i.shown||null,prompt:i.prompt||"",look_for:i.look_for||null,touch:i.touch||null,source:i.source||"teacher"}));
+    variant_id:i.variant_id||null,shown:i.shown||null,prompt:i.prompt||"",look_for:i.look_for||null,touch:i.touch||null,source:i.source||"teacher",
+    ...(ADAPT_OK?{adapted:i.adapted||null,adapted_look_for:i.adapted_look_for||null}:{})}));
   const had=await run(sb.from("exam_items").select("id").eq("exam_id",e.id));
   const gone=had.map(r=>r.id).filter(id=>!its.some(i=>i.id===id));
   if(gone.length)await run(sb.from("exam_items").delete().in("id",gone));
@@ -1814,7 +1830,7 @@ function printExam(e){
   const its=EX.items[e.id]||[],A=AR(e.cls);let n=0;
   const body=`<p style="margin:0 0 6px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} questions · ${esc(EXST[e.status])}${e.approved_by?" by "+esc(STAFF[e.approved_by]||""):""}</p>
    <table><thead><tr><th>#</th><th>Sub-strand</th><th>Picture</th><th>Question</th><th>Look for</th></tr></thead><tbody>
-   ${A.map(a=>{const g=its.filter(i=>i.area===a.k);return g.length?`<tr class="tot"><td colspan="5">${esc(a.full)}</td></tr>${g.map(i=>{const c=ciById(i.curriculum_item_id);return `<tr><td>${++n}</td><td>${esc(c?c.code+" "+c.name:"")}</td><td>${esc(i.shown||"")}</td><td>${esc(i.prompt||"")}</td><td>${esc(i.look_for||"")}</td></tr>`}).join("")}`:""}).join("")}
+   ${A.map(a=>{const g=its.filter(i=>i.area===a.k);return g.length?`<tr class="tot"><td colspan="5">${esc(a.full)}</td></tr>${g.map(i=>{const c=ciById(i.curriculum_item_id);return `<tr><td>${++n}</td><td>${esc(c?c.code+" "+c.name:"")}</td><td>${esc(i.shown||"")}</td><td>${esc(i.prompt||"")}${i.adapted?`<br><i>Tier C: ${esc(i.adapted)}</i>`:""}</td><td>${esc(i.look_for||"")}${i.adapted_look_for?`<br><i>Tier C: ${esc(i.adapted_look_for)}</i>`:""}</td></tr>`}).join("")}`:""}).join("")}
    </tbody></table><p class="sheet-foot">Score each question 0 to 5 (or NA / DA) in Matan EDU, Assessment.</p>`;
   printSheet(e.title,body,false);
 }
@@ -1830,21 +1846,22 @@ function bindExams(){
   document.querySelectorAll("[data-exc]").forEach(b=>b.onclick=()=>{EX.cls=b.dataset.exc;say("");render()});
   const al=$("ex_all");if(al)al.onchange=()=>{EX.allTerms=al.checked;render()};
   document.querySelectorAll("[data-exopen]").forEach(b=>b.onclick=()=>{EX.open=b.dataset.exopen;EX.mode="edit";say("");render()});
-  on("ex_new",()=>{EX.form={cls:EX.cls,kind:"mid",title:"",per:1,old:false,bank:true,instr:"",pick:{}};EX.mode="new";say("");render()});
+  on("ex_new",()=>{EX.form={cls:EX.cls,kind:"mid",title:"",per:1,only:false,bank:true,instr:"",pick:{},fresh:true};EX.mode="new";say("");render()});
   // new exam form
   const f=EX.form,keepTitle=()=>{const t=$("exf_title");if(t)f.title=t.value};
-  document.querySelectorAll("[data-exfc]").forEach(b=>b.onclick=()=>{keepTitle();if(f.title===`${f.cls} ${KIND[f.kind]} ${CUR}`)f.title="";f.cls=b.dataset.exfc;f.pick={};render()});
+  document.querySelectorAll("[data-exfc]").forEach(b=>b.onclick=()=>{keepTitle();if(f.title===`${f.cls} ${KIND[f.kind]} ${CUR}`)f.title="";f.cls=b.dataset.exfc;f.pick={};f.fresh=true;render()});
   document.querySelectorAll("[data-exfk]").forEach(b=>b.onclick=()=>{keepTitle();if(f.title===`${f.cls} ${KIND[f.kind]} ${CUR}`)f.title="";f.kind=b.dataset.exfk;render()});
-  document.querySelectorAll("[data-expick]").forEach(x=>x.onchange=()=>{keepTitle();f.pick[x.dataset.expick]=x.checked;const g=$("exf_go");if(g)g.disabled=!Object.values(f.pick).some(Boolean)});
-  const fo=$("exf_old");if(fo)fo.onchange=()=>{keepTitle();f.old=fo.checked;rr()};
+  document.querySelectorAll("[data-expick]").forEach(x=>x.onchange=()=>{keepTitle();f.pick[x.dataset.expick]=x.checked;rr()});
   const fp=$("exf_per");if(fp)fp.onchange=()=>{f.per=+fp.value};
   const fb=$("exf_bank");if(fb)fb.onchange=()=>{f.bank=fb.checked};
-  on("exf_alltick",()=>{keepTitle();taughtItems(f.cls,f.old).forEach(i=>{f.pick[i.id]=true});rr()});
+  on("exf_alltick",()=>{keepTitle();allItems(f.cls).forEach(i=>{f.pick[i.id]=true});rr()});
+  on("exf_taught",()=>{keepTitle();f.pick={};allItems(f.cls).filter(i=>taughtWhen(i)).forEach(i=>{f.pick[i.id]=true});rr()});
+  const fo2=$("exf_only");if(fo2)fo2.onchange=()=>{keepTitle();f.only=fo2.checked;rr()};
   on("exf_none",()=>{keepTitle();f.pick={};rr()});
   on("exf_cancel",()=>{EX.mode="list";say("");render()});
   on("exf_go",async()=>{
     keepTitle();if(S.saving)return;
-    const chosen=taughtItems(f.cls,f.old).filter(i=>f.pick[i.id]);if(!chosen.length)return;
+    const chosen=allItems(f.cls).filter(i=>f.pick[i.id]);if(!chosen.length)return;
     S.saving=true;say("");
     try{
       const [row]=await run(sb.from("exams").insert({cls:f.cls,term_id:CURID||null,kind:f.kind,title:(f.title||`${f.cls} ${KIND[f.kind]} ${CUR}`).trim(),status:"draft",created_by:ME.id}).select("*"));

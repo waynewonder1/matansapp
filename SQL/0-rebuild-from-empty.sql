@@ -1810,7 +1810,8 @@ grant execute on function public.matan_untick(uuid) to authenticated;
 -- 1. exams: one exam for a class and term, of a type (Opener, Mid-term or End-of-term), made from the
 --    sub-strands ticked as taught. Drafts are made by teachers (and later the AI); the director or the
 --    senior teacher approves them. Approved exams stay in the bank for reuse.
--- 2. exam_items: the questions of an exam, each for one curriculum sub-strand.
+-- 2. exam_items: the questions of an exam, each for one curriculum sub-strand, with an optional adapted
+--    version for children in support Tier C (added 30 Nov 2026: if you ran this file before that, run it again).
 -- 3. A learning outcome for each sub-strand that an exam question is written for (so its scores can be stored
 --    like every other score). These are marked source = 'exam' and never appear in the question bank.
 -- 4. assessment_records can say which exam and question a score belongs to.
@@ -1850,6 +1851,9 @@ create table if not exists public.exam_items (
   source text not null default 'teacher' check (source in ('bank', 'ai', 'teacher'))
 );
 create index if not exists exam_items_exam_idx on public.exam_items (exam_id, sort);
+-- an adapted version of each question for children in support Tier C (simpler words, real objects or touch)
+alter table public.exam_items add column if not exists adapted text;
+alter table public.exam_items add column if not exists adapted_look_for text;
 
 -- 3. one learning outcome per sub-strand for exam questions
 alter table public.competencies add column if not exists curriculum_item_id uuid references public.curriculum_items(id);
