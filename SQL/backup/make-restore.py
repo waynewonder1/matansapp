@@ -59,6 +59,10 @@ deps = {t: set() for t in tables}
 for a, b in re.findall(r"alter table public\.(\w+) add constraint \w+ FOREIGN KEY \(\w+\) REFERENCES (\w+)\(", rebuild):
     if a in deps and b in deps and a != b:
         deps[a].add(b)
+# Links added later with "alter table ... add column ... references" (for example migration 15).
+for a, b in re.findall(r"alter table public\.(\w+) add column if not exists \w+ [\w ]*?references public\.(\w+)\(", rebuild):
+    if a in deps and b in deps and a != b:
+        deps[a].add(b)
 # Links written inside "create table" (newer migrations) rather than as separate constraints.
 for a, body in re.findall(r"create table if not exists public\.(\w+) \((.*?)\n\);", rebuild, re.S):
     for b in re.findall(r"references public\.(\w+)\(", body):

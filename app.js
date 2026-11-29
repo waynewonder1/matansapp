@@ -45,7 +45,7 @@ const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Commu
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
 let SUP_OK=true,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
-let PRIV_OK=false,RET=null,CLOCK_OK=false,LATE="07:30";  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
+let PRIV_OK=false,RET=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
 const PREF={size:0,hc:false};
@@ -170,6 +170,7 @@ async function probeSupport(){
     const r=st.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
     const la=st.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30"}catch(e){}
   CLOCK_OK=false;try{await run(sb.from("staff_attendance").select("time_out").limit(1));CLOCK_OK=true}catch(e){}
+  EXAM_OK=false;try{await run(sb.from("exams").select("id").limit(1));await run(sb.from("exam_items").select("id").limit(1));EXAM_OK=true}catch(e){}
   if(SUP_OK){try{await run(sb.from("learner_questions").select("id").limit(1));await run(sb.from("learner_goals").select("source").limit(1));AI_OK=true}catch(e){}}
   TIER_OK=false;MONTH_OK=false;
   if(AI_OK){try{await run(sb.from("learner_tiers").select("learner_id").limit(1));await run(sb.from("learner_reports").select("learner_id").limit(1));await run(sb.from("learner_questions").select("month,sub_strand").limit(1));await run(sb.from("learner_goals").select("month").limit(1));TIER_OK=true;MONTH_OK=true}catch(e){}}
@@ -1662,7 +1663,7 @@ function bindBackup(){
     if(BK.busy)return;BK.busy=true;BK.msg="Reading the records…";bkShow();
     try{
       const tables={},counts={};
-      for(const [t,ord] of BK_TABLES.concat(PRIV_OK?[["matan_settings",["key"]],["erasure_log",["id"]]]:[])){BK.msg=`Reading ${t.replace(/_/g," ")}…`;bkShow();tables[t]=await bkRead(t,ord);counts[t]=tables[t].length}
+      for(const [t,ord] of BK_TABLES.concat(PRIV_OK?[["matan_settings",["key"]],["erasure_log",["id"]]]:[],EXAM_OK?[["exams",["id"]],["exam_items",["id"]]]:[])){BK.msg=`Reading ${t.replace(/_/g," ")}…`;bkShow();tables[t]=await bkRead(t,ord);counts[t]=tables[t].length}
       BK.msg="Locking the file…";bkShow();
       const made=new Date().toISOString(),enc=new TextEncoder();
       const plain=enc.encode(JSON.stringify({format:"matan-backup",version:1,made_at:made,made_by:ME.name,tables}));
@@ -1680,6 +1681,212 @@ function bindBackup(){
     }catch(e){BK.err="The backup could not be made: "+((e&&e.message)||e)+". Nothing was saved. Please try again."}
     finally{BK.busy=false;BK.msg="";bkShow();const p1=$("bk_pw");if(p1)p1.value=""}
   };
+}
+
+/* ---------- exam bank (migration 15) ---------- */
+// An exam is made for one class and term from the sub-strands ticked as taught, filled with questions from the
+// question bank, written by the teacher (or drafted by the AI, step C), and approved by the director or senior
+// teacher. Only End-of-term exams count for the report card. Nothing about a child is in an exam.
+const KIND={opener:"Opener",mid:"Mid-term",end:"End-of-term"},EXST={draft:"Draft",submitted:"Waiting for approval",approved:"Approved",archived:"Archived"};
+const EX={loaded:false,list:[],items:{},mode:"list",open:null,cls:"",allTerms:false,msg:"",err:"",
+  form:{cls:"",kind:"mid",title:"",per:1,old:false,bank:true,instr:"",pick:{}}};
+const canEditExam=e=>!!e&&(isAdmin()||(e.created_by===ME.id&&(e.status==="draft"||e.status==="submitted")));
+async function loadExamList(){
+  return await run(sb.from("exams").select("id,cls,term_id,kind,title,instructions,status,created_by,approved_by,approved_at,created_at,updated_at").order("created_at",{ascending:false}).range(0,999));
+}
+async function loadExams(){EX.list=await loadExamList();EX.loaded=true}
+async function loadExamItems(id){
+  EX.items[id]=await run(sb.from("exam_items").select("id,exam_id,sort,area,curriculum_item_id,competency_id,variant_id,shown,prompt,look_for,touch,source").eq("exam_id",id).order("sort"));
+}
+// sub-strands ticked as taught for a class (this term, or every term)
+const taughtItems=(c,old)=>CIDONE?CI.filter(i=>i.cls===c&&COVR[i.id]&&(old||COVR[i.id].term_id===CURID)):[];
+const ciById=id=>CI.find(i=>i.id===id);
+// the approved bank question that best fits a sub-strand (shared words), not already used in this exam
+function bankMatch(c,item,used){
+  const words=t=>new Set(String(t||"").toLowerCase().match(/[a-z]{4,}/g)||[]),want=words(item.name+" "+(item.strand||""));
+  let best=null,score=0;
+  QA(c,item.area).forEach(q=>{if(used.has(q.va))return;const have=words(q.sub+" "+q.st+" "+q.l+" "+q.a);let n=0;want.forEach(w=>{if(have.has(w))n++});
+    if(String(q.sub||"").startsWith(item.code.split(".").slice(0,2).join(".")+" "))n+=1;if(n>score){score=n;best=q}});
+  return score>=1?best:null;
+}
+function examsView(){
+  if(!EXAM_OK)return `<div class="panel"><h2>Exams</h2><div class="note watch">Run <b>SQL/Migration 15 exam bank</b> in Supabase to turn on the exam bank.</div></div>`;
+  if(!EX.loaded)return `<p class="muted">Loading exams…</p>`;
+  if(EX.mode==="new")return examNewView();
+  if(EX.mode==="edit"&&EX.open)return examEditView();
+  const vis=visCls(),c=EX.cls=vis.includes(EX.cls)?EX.cls:(vis[0]||"");
+  const mine=EX.list.filter(e=>e.cls===c&&(EX.allTerms||e.term_id===CURID||e.status==="approved"));
+  const card=e=>`<div class="areaRow"><span style="flex:1;min-width:220px"><b>${esc(e.title)}</b><br><span class="muted">${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · by ${esc(STAFF[e.created_by]||"a staff member")}</span></span>
+    <span class="tag ${e.status==="approved"?"ok":e.status==="submitted"?"warn":""}">${esc(EXST[e.status])}</span> <button class="ghost" data-exopen="${e.id}">Open</button></div>`;
+  const group=(st,title)=>{const g=mine.filter(e=>e.status===st);return g.length?`<h3 style="margin:16px 0 4px">${title} (${g.length})</h3>${g.map(card).join("")}`:""};
+  return `<div class="panel"><h2>Exams</h2>
+   <p class="muted" style="margin-top:0">Make one exam for the whole class from the sub-strands ticked as taught. Teachers make drafts; the director or senior teacher approves them, and approved exams stay here for reuse. Only <b>End-of-term</b> exams count for the report card.</p>
+   <div class="tools">${vis.map(x=>`<button class="chip" data-exc="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}
+    <label class="muted"><input type="checkbox" id="ex_all" ${EX.allTerms?"checked":""}> Show drafts from earlier terms</label></div>
+   ${c?`<button class="primary" id="ex_new" style="margin-top:0">New exam for ${esc(c)}</button>`:""}
+   ${EX.msg?`<div class="note good" role="status">${esc(EX.msg)}</div>`:""}${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}
+   ${group("submitted","Waiting for approval")}${group("draft","Drafts")}${group("approved","Approved (the exam bank)")}${group("archived","Archived")}
+   ${mine.length?"":`<p class="muted">No exams for ${esc(c)} yet.</p>`}</div>`;
+}
+function examNewView(){
+  const f=EX.form,vis=visCls();if(!vis.includes(f.cls))f.cls=EX.cls||vis[0];
+  if(!CIDONE)return `<p class="muted">Loading the curriculum…</p>`;
+  const items=taughtItems(f.cls,f.old),A=AR(f.cls);
+  const def=`${f.cls} ${KIND[f.kind]} ${CUR}`;
+  return `<div class="panel"><h2>New exam</h2>
+   <div class="tools"><span class="muted">Class</span>${vis.map(x=>`<button class="chip" data-exfc="${x}" aria-pressed="${f.cls===x}">${x}</button>`).join("")}</div>
+   <div class="tools"><span class="muted">Type</span>${Object.keys(KIND).map(k=>`<button class="chip" data-exfk="${k}" aria-pressed="${f.kind===k}">${KIND[k]}</button>`).join("")}</div>
+   <p><label class="muted">Title<br><input type="text" id="exf_title" value="${esc(f.title||def)}" style="width:100%;max-width:420px"></label></p>
+   <h3 style="margin:14px 0 4px">Sub-strands taught (${items.length})</h3>
+   <p class="muted" style="margin:0 0 6px">Only sub-strands ticked as taught on the Curriculum page are listed. <label><input type="checkbox" id="exf_old" ${f.old?"checked":""}> Include earlier terms</label></p>
+   ${items.length?`<p style="margin:0 0 6px"><button class="ghost" id="exf_alltick">Tick all</button> <button class="ghost" id="exf_none">Clear</button></p>
+    ${A.map(a=>{const its=items.filter(i=>i.area===a.k);return its.length?`<h4 style="margin:10px 0 2px">${esc(a.full)}</h4>${its.map(i=>`<label class="acc" style="display:flex;gap:8px;padding:3px 0"><input type="checkbox" data-expick="${i.id}" ${f.pick[i.id]?"checked":""}><span><b>${esc(i.code)}</b> ${esc(i.name)}</span></label>`).join("")}`:""}).join("")}`
+    :`<div class="note tip">Nothing has been ticked as taught for ${esc(f.cls)} ${f.old?"":"this term "}yet. Tick sub-strands on the Curriculum page first${f.old?"":", or include earlier terms"}.</div>`}
+   <p style="margin:12px 0 0"><label class="muted">Questions per sub-strand <select id="exf_per">${[1,2,3].map(n=>`<option ${f.per===n?"selected":""}>${n}</option>`).join("")}</select></label>
+    <label class="muted" style="margin-left:12px"><input type="checkbox" id="exf_bank" ${f.bank?"checked":""}> Use matching approved questions from the question bank</label></p>
+   <p class="muted" style="margin:6px 0 0">Questions with no bank match are left empty for you to write (in step C the AI will draft them).</p>
+   <p><button class="primary" id="exf_go" ${Object.values(f.pick).some(Boolean)?"":"disabled"}>Create the exam</button> <button class="ghost" id="exf_cancel">Cancel</button></p>
+   ${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}</div>`;
+}
+function examEditView(){
+  const e=EX.list.find(x=>x.id===EX.open);if(!e)return `<p class="muted">This exam was not found.</p>`;
+  const its=EX.items[e.id];if(!its)return `<p class="muted">Loading the questions…</p>`;
+  const ed=canEditExam(e),A=AR(e.cls),empty=its.filter(i=>!String(i.prompt||"").trim()).length;
+  const sub=i=>{const c=ciById(i.curriculum_item_id);return c?`${c.code} ${c.name}`:""};
+  const q=(i,n)=>`<div class="exq" data-exi="${i.id}"><div class="exq-h"><b>Question ${n}</b> <span class="muted">${esc(sub(i))}</span> <span class="tag">${i.source==="bank"?"Question bank":i.source==="ai"?"AI draft":"Written by staff"}</span>
+     ${ed?`<span style="margin-left:auto;white-space:nowrap"><button class="ghost sm" data-exup="${i.id}" aria-label="Move up">↑</button> <button class="ghost sm" data-exdn="${i.id}" aria-label="Move down">↓</button> <button class="ghost sm" data-exrm="${i.id}">Remove</button></span>`:""}</div>
+    ${ed?`<div class="exq-f"><label class="muted">Picture<br><input type="text" data-exs="${i.id}" value="${esc(i.shown||"")}" maxlength="40" style="width:6em" placeholder="🍎"></label>
+     <label class="muted" style="flex:1;min-width:220px">Question (what the teacher says)<br><textarea data-exp="${i.id}" rows="2" style="width:100%">${esc(i.prompt||"")}</textarea></label>
+     <label class="muted" style="flex:1;min-width:200px">Look for<br><textarea data-exl="${i.id}" rows="2" style="width:100%">${esc(i.look_for||"")}</textarea></label></div>
+     ${QA(e.cls,i.area).length?`<label class="muted">Swap for a bank question <select data-exswap="${i.id}"><option value="">Choose…</option>${QA(e.cls,i.area).map(b=>`<option value="${b.va}">${esc((b.sub?b.sub+": ":"")+b.a).slice(0,110)}</option>`).join("")}</select></label>`:""}`
+     :`<p style="margin:4px 0"><span class="big-sm">${esc(i.shown||"")}</span> ${esc(i.prompt||"")}</p>${i.look_for?`<p class="muted" style="margin:0">Look for: ${esc(i.look_for)}</p>`:""}`}</div>`;
+  let n=0;
+  const body=A.map(a=>{const g=its.filter(i=>i.area===a.k);const subs=[...new Set(g.map(i=>i.curriculum_item_id).filter(Boolean))];
+    return g.length||ed?`<h3 style="margin:18px 0 6px">${esc(a.full)} <span class="muted">(${g.length})</span></h3>${g.map(i=>q(i,++n)).join("")}
+     ${ed&&subs.length?`<p style="margin:4px 0 0"><select data-exaddsub="${a.k}">${subs.map(id=>`<option value="${id}">${esc(sub({curriculum_item_id:id}))}</option>`).join("")}</select> <button class="ghost" data-exadd="${a.k}">Add a question</button></p>`:""}`:""}).join("");
+  const admin=isAdmin(),mineE=e.created_by===ME.id;
+  return `<div class="panel"><p style="margin:0"><button class="ghost" id="ex_back">Back to exams</button></p>
+   <h2 style="margin:10px 0 2px">${esc(e.title)}</h2>
+   <p class="muted" style="margin:0">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} question${its.length===1?"":"s"} · made by ${esc(STAFF[e.created_by]||"a staff member")}
+    · <span class="tag ${e.status==="approved"?"ok":e.status==="submitted"?"warn":""}">${esc(EXST[e.status])}</span>${e.approved_by?` by ${esc(STAFF[e.approved_by]||"")}`:""}</p>
+   ${e.kind==="end"?`<p class="muted" style="margin:6px 0 0">End-of-term: the scores from this exam go on the report card.</p>`:""}
+   ${empty?`<div class="note tip">${empty} question${empty===1?" is":"s are"} still empty. Write ${empty===1?"it":"them"} (or remove ${empty===1?"it":"them"}) before sending for approval.</div>`:""}
+   ${EX.msg?`<div class="note good" role="status">${esc(EX.msg)}</div>`:""}${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}
+   ${body}
+   <div class="exbar">${ed?`<button class="primary" id="ex_save">Save changes</button>`:""}
+    ${mineE&&e.status==="draft"?`<button class="primary" id="ex_submit">Send for approval</button>`:""}
+    ${admin&&(e.status==="draft"||e.status==="submitted")?`<button class="primary" id="ex_approve">Approve</button>`:""}
+    ${admin&&(e.status==="submitted"||e.status==="approved")?`<button class="ghost" id="ex_return">Send back to draft</button>`:""}
+    ${admin&&e.status==="approved"?`<button class="ghost" id="ex_archive">Archive</button>`:""}
+    ${admin&&e.status==="archived"?`<button class="ghost" id="ex_unarchive">Bring back to the bank</button>`:""}
+    ${e.status==="approved"||e.status==="archived"?`<button class="ghost" id="ex_copy">Make a copy for ${esc(CUR)}</button>`:""}
+    <button class="ghost" id="ex_print">Print the exam</button>
+    ${(admin||mineE)&&e.status==="draft"?`<button class="ghost" id="ex_delete">Delete draft</button>`:""}</div></div>`;
+}
+// keep what was typed before the page is redrawn
+function exGrab(){
+  const its=EX.open&&EX.items[EX.open];if(!its)return;
+  its.forEach(i=>{const g=(a)=>document.querySelector(`[${a}="${i.id}"]`);const s1=g("data-exs"),p1=g("data-exp"),l1=g("data-exl");
+    if(s1)i.shown=s1.value.trim();if(p1)i.prompt=p1.value.trim();if(l1)i.look_for=l1.value.trim()});
+}
+async function exSaveItems(e){
+  exGrab();const its=EX.items[e.id];
+  // every question needs a learning outcome so its scores can be stored: one per sub-strand for written questions
+  for(const i of its)if(!i.competency_id&&i.curriculum_item_id){
+    const {data,error}=await sb.rpc("matan_exam_competency",{p_item:i.curriculum_item_id,p_area_id:AID(e.cls,i.area)});if(error)throw error;
+    i.competency_id=data;const c=ciById(i.curriculum_item_id);if(!COMP[data])COMP[data]={code:"EX-"+(c?c.code:""),a:i.area,st:c?c.strand||"":""};
+  }
+  const rows=its.map((i,k)=>({id:i.id,exam_id:e.id,sort:k,area:i.area,curriculum_item_id:i.curriculum_item_id||null,competency_id:i.competency_id||null,
+    variant_id:i.variant_id||null,shown:i.shown||null,prompt:i.prompt||"",look_for:i.look_for||null,touch:i.touch||null,source:i.source||"teacher"}));
+  const had=await run(sb.from("exam_items").select("id").eq("exam_id",e.id));
+  const gone=had.map(r=>r.id).filter(id=>!its.some(i=>i.id===id));
+  if(gone.length)await run(sb.from("exam_items").delete().in("id",gone));
+  if(rows.length)await run(sb.from("exam_items").upsert(rows,{onConflict:"id"}));
+  await run(sb.from("exams").update({updated_at:new Date().toISOString()}).eq("id",e.id));
+}
+async function exSetStatus(e,st){
+  const ch={status:st,updated_at:new Date().toISOString()};
+  if(st==="approved"){ch.approved_by=ME.id;ch.approved_at=new Date().toISOString()}
+  if(st==="draft"){ch.approved_by=null;ch.approved_at=null}
+  await run(sb.from("exams").update(ch).eq("id",e.id));Object.assign(e,ch);
+}
+function printExam(e){
+  const its=EX.items[e.id]||[],A=AR(e.cls);let n=0;
+  const body=`<p style="margin:0 0 6px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(TERMID[e.term_id]||"")} · ${its.length} questions · ${esc(EXST[e.status])}${e.approved_by?" by "+esc(STAFF[e.approved_by]||""):""}</p>
+   <table><thead><tr><th>#</th><th>Sub-strand</th><th>Picture</th><th>Question</th><th>Look for</th></tr></thead><tbody>
+   ${A.map(a=>{const g=its.filter(i=>i.area===a.k);return g.length?`<tr class="tot"><td colspan="5">${esc(a.full)}</td></tr>${g.map(i=>{const c=ciById(i.curriculum_item_id);return `<tr><td>${++n}</td><td>${esc(c?c.code+" "+c.name:"")}</td><td>${esc(i.shown||"")}</td><td>${esc(i.prompt||"")}</td><td>${esc(i.look_for||"")}</td></tr>`}).join("")}`:""}).join("")}
+   </tbody></table><p class="sheet-foot">Score each question 0 to 5 (or NA / DA) in Matan EDU, Assessment.</p>`;
+  printSheet(e.title,body,false);
+}
+function bindExams(){
+  if(!EXAM_OK)return;
+  if(!EX.loaded&&!S.exLoading&&!GAVE.ex){S.exLoading=true;loadExams().then(()=>{S.exLoading=false;render()}).catch(er=>{S.exLoading=false;GAVE.ex=1;EX.loaded=true;fail(er)});return}
+  if(EX.mode==="new"&&!CIDONE&&!S.ciTried2){S.ciTried2=true;ensureCurr().then(()=>{if(S.view==="exams")rr()})}
+  if(EX.mode==="edit"&&EX.open&&!EX.items[EX.open]&&!S.exiLoading&&!GAVE["exi"+EX.open]){S.exiLoading=true;
+    Promise.all([loadExamItems(EX.open),CIDONE?0:ensureCurr()]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["exi"+EX.open]=1;fail(er)});return}
+  const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
+  const say=(m,bad)=>{EX.msg=bad?"":m;EX.err=bad?m:""};
+  // list
+  document.querySelectorAll("[data-exc]").forEach(b=>b.onclick=()=>{EX.cls=b.dataset.exc;say("");render()});
+  const al=$("ex_all");if(al)al.onchange=()=>{EX.allTerms=al.checked;render()};
+  document.querySelectorAll("[data-exopen]").forEach(b=>b.onclick=()=>{EX.open=b.dataset.exopen;EX.mode="edit";say("");render()});
+  on("ex_new",()=>{EX.form={cls:EX.cls,kind:"mid",title:"",per:1,old:false,bank:true,instr:"",pick:{}};EX.mode="new";say("");render()});
+  // new exam form
+  const f=EX.form,keepTitle=()=>{const t=$("exf_title");if(t)f.title=t.value};
+  document.querySelectorAll("[data-exfc]").forEach(b=>b.onclick=()=>{keepTitle();if(f.title===`${f.cls} ${KIND[f.kind]} ${CUR}`)f.title="";f.cls=b.dataset.exfc;f.pick={};render()});
+  document.querySelectorAll("[data-exfk]").forEach(b=>b.onclick=()=>{keepTitle();if(f.title===`${f.cls} ${KIND[f.kind]} ${CUR}`)f.title="";f.kind=b.dataset.exfk;render()});
+  document.querySelectorAll("[data-expick]").forEach(x=>x.onchange=()=>{keepTitle();f.pick[x.dataset.expick]=x.checked;const g=$("exf_go");if(g)g.disabled=!Object.values(f.pick).some(Boolean)});
+  const fo=$("exf_old");if(fo)fo.onchange=()=>{keepTitle();f.old=fo.checked;rr()};
+  const fp=$("exf_per");if(fp)fp.onchange=()=>{f.per=+fp.value};
+  const fb=$("exf_bank");if(fb)fb.onchange=()=>{f.bank=fb.checked};
+  on("exf_alltick",()=>{keepTitle();taughtItems(f.cls,f.old).forEach(i=>{f.pick[i.id]=true});rr()});
+  on("exf_none",()=>{keepTitle();f.pick={};rr()});
+  on("exf_cancel",()=>{EX.mode="list";say("");render()});
+  on("exf_go",async()=>{
+    keepTitle();if(S.saving)return;
+    const chosen=taughtItems(f.cls,f.old).filter(i=>f.pick[i.id]);if(!chosen.length)return;
+    S.saving=true;say("");
+    try{
+      const [row]=await run(sb.from("exams").insert({cls:f.cls,term_id:CURID||null,kind:f.kind,title:(f.title||`${f.cls} ${KIND[f.kind]} ${CUR}`).trim(),status:"draft",created_by:ME.id}).select("*"));
+      const used=new Set(),items=[];
+      chosen.forEach(ci=>{for(let k=0;k<f.per;k++){
+        const b=f.bank?bankMatch(f.cls,ci,used):null;if(b)used.add(b.va);
+        items.push(b?{id:uuid(),area:ci.area,curriculum_item_id:ci.id,competency_id:b.id,variant_id:b.va,shown:b.s,prompt:b.a,look_for:b.l,touch:b.t||null,source:"bank"}
+          :{id:uuid(),area:ci.area,curriculum_item_id:ci.id,competency_id:null,variant_id:null,shown:"",prompt:"",look_for:"",touch:null,source:"teacher"})}});
+      items.sort((a,b)=>a.area-b.area);
+      EX.list.unshift(row);EX.items[row.id]=items;EX.open=row.id;EX.mode="edit";
+      await exSaveItems(row);
+      const nb=items.filter(i=>i.source==="bank").length;
+      say(`Made a draft with ${items.length} question${items.length===1?"":"s"}: ${nb} from the question bank, ${items.length-nb} to write.`);
+    }catch(er){say("The exam was not made: "+((er&&er.message)||er),true)}
+    finally{S.saving=false;render()}});
+  // editor
+  const e=EX.list.find(x=>x.id===EX.open),its=e&&EX.items[e.id];
+  on("ex_back",()=>{exGrab();EX.mode="list";EX.open=null;say("");render()});
+  if(!e||!its)return;
+  const mv=(id,d)=>{exGrab();const k=its.findIndex(i=>i.id===id),j=k+d;if(j<0||j>=its.length||its[j].area!==its[k].area)return;[its[k],its[j]]=[its[j],its[k]];rr()};
+  document.querySelectorAll("[data-exup]").forEach(b=>b.onclick=()=>mv(b.dataset.exup,-1));
+  document.querySelectorAll("[data-exdn]").forEach(b=>b.onclick=()=>mv(b.dataset.exdn,1));
+  document.querySelectorAll("[data-exrm]").forEach(b=>b.onclick=()=>{exGrab();const k=its.findIndex(i=>i.id===b.dataset.exrm);if(k>=0)its.splice(k,1);rr()});
+  document.querySelectorAll("[data-exswap]").forEach(x=>x.onchange=()=>{exGrab();const i=its.find(y=>y.id===x.dataset.exswap),q=QA(e.cls,i.area).find(b=>b.va===x.value);if(!q)return;
+    Object.assign(i,{competency_id:q.id,variant_id:q.va,shown:q.s,prompt:q.a,look_for:q.l,touch:q.t||null,source:"bank"});rr()});
+  document.querySelectorAll("[data-exadd]").forEach(b=>b.onclick=()=>{exGrab();const a=+b.dataset.exadd,sel=document.querySelector(`[data-exaddsub="${a}"]`);
+    const at=its.map(i=>i.area).lastIndexOf(a);its.splice(at+1,0,{id:uuid(),area:a,curriculum_item_id:sel?sel.value:null,competency_id:null,variant_id:null,shown:"",prompt:"",look_for:"",touch:null,source:"teacher"});rr()});
+  const act=async(fn,ok)=>{if(S.saving)return;S.saving=true;say("");try{await fn();say(ok)}catch(er){say((er&&er.message)||String(er),true)}finally{S.saving=false;render()}};
+  const full=()=>{exGrab();const n=its.filter(i=>!String(i.prompt||"").trim()).length;if(n)throw new Error(`${n} question${n===1?" is":"s are"} still empty. Write or remove ${n===1?"it":"them"} first.`);if(!its.length)throw new Error("The exam has no questions.")};
+  on("ex_save",()=>act(()=>exSaveItems(e),"Saved."));
+  on("ex_submit",()=>act(async()=>{full();await exSaveItems(e);await exSetStatus(e,"submitted")},"Sent to the director and senior teacher for approval."));
+  on("ex_approve",()=>act(async()=>{full();
+    if(e.kind==="end"&&EX.list.some(x=>x.id!==e.id&&x.cls===e.cls&&x.term_id===e.term_id&&x.kind==="end"&&x.status==="approved"))throw new Error(`${e.cls} already has an approved End-of-term exam for ${TERMID[e.term_id]||"this term"}. Archive that one first, so only one counts for the report card.`);
+    await exSaveItems(e);await exSetStatus(e,"approved")},"Approved. It is now in the exam bank."));
+  on("ex_return",()=>act(()=>exSetStatus(e,"draft"),"Sent back to draft."));
+  on("ex_archive",()=>act(()=>exSetStatus(e,"archived"),"Archived."));
+  on("ex_unarchive",()=>act(()=>exSetStatus(e,"approved"),"Back in the exam bank."));
+  on("ex_delete",()=>{if(!confirm("Delete this draft exam and its questions?"))return;act(async()=>{await run(sb.from("exams").delete().eq("id",e.id));EX.list=EX.list.filter(x=>x.id!==e.id);EX.mode="list";EX.open=null},"Draft deleted.")});
+  on("ex_copy",()=>act(async()=>{
+    const [row]=await run(sb.from("exams").insert({cls:e.cls,term_id:CURID||null,kind:e.kind,title:`${e.cls} ${KIND[e.kind]} ${CUR}`,instructions:e.instructions||null,status:"draft",created_by:ME.id}).select("*"));
+    EX.list.unshift(row);EX.items[row.id]=its.map(i=>({...i,id:uuid()}));EX.open=row.id;await exSaveItems(row)},"Copied as a new draft for this term. Edit it, then send it for approval."));
+  on("ex_print",()=>{exGrab();printExam(e)});
 }
 
 /* ---------- staff sign-in with a QR code ---------- */
@@ -2609,6 +2816,7 @@ async function loadOverview(){
     ATX_OK?opt(run(sb.from("staff_attendance").select("staff_id,status").eq("day",d))):Promise.resolve([]),
     CHK_OK&&CURID?opt(fetchAll("report_comments","learner_id,teacher_comment,head_comment,term_id","learner_id")):Promise.resolve([])]);
   const left=PRIV_OK&&isHead()?await opt(run(sb.from("learners").select("id,left_on").eq("active",false))):[];
+  if(EXAM_OK&&isAdmin())EX.list=await opt(loadExamList());
   await ensureCurr();
   Object.assign(OV,{loaded:true,day:d,att,staff:st,rc:rc.filter(r=>r.term_id===CURID),left});
 }
@@ -2640,6 +2848,7 @@ function homeView(){
   if(AI_OK&&aiPend)todo.push([`${aiPend} AI suggestion${aiPend===1?"":"s"} (goals or questions) waiting for a teacher to approve.`,go(isHead()?"teach":"list","See which")]);
   if(TIER_OK){const nt=L.filter(l=>!tierSet(l)).length;if(nt)todo.push([`${nt} learner${nt===1?" has":"s have"} no confirmed support tier.`,go("list","Learners")])}
   if(SUP_OK&&AI_OK&&MONTH_OK){const mt=monthTodo().length;if(mt)todo.push([`${mt} child${mt===1?" has":"ren have"} no plan for ${esc(monthName())} yet. They are made automatically after sign-in.`,go("list","Learners")])}
+  if(EXAM_OK&&isAdmin()){const n=EX.list.filter(e=>e.status==="submitted").length;if(n)todo.push([`${n} exam${n===1?" is":"s are"} waiting for approval.`,go("exams","Exams")])}
   if(PRIV_OK&&isHead()){
     if(RET===null)todo.push(["Decide how long a child’s records are kept after they leave (Kenya Data Protection Act). Nothing is deleted by itself.",go("staff","Set it")]);
     else{const due=(OV.left||[]).filter(isDue).length;if(due)todo.push([`${due} child${due===1?"":"ren"} who left Matan more than ${RET} year${RET===1?"":"s"} ago: their records are due for deletion.`,go("staff","Review")])}}
@@ -2712,14 +2921,14 @@ function render(){
     $("nav").innerHTML="";m.innerHTML=loginView();
     $("signin").onclick=doLogin;$("pw").onkeydown=e=>{if(e.key==="Enter")doLogin()};return}
   const pend=isAdmin()?Object.values(Q).flat(2).filter(q=>q.ok===false).length:0;
-  const tabs=(isAdmin()?[["home","Overview"]]:[]).concat([["list","Learners"],["queue","Assessment"],["att","Attendance"],["cov","Curriculum"],["rep","Report cards"],["par","Parents"],["bank","Question bank"+(pend?` (${pend} to approve)`:"")]]).concat(isAdmin()?[["add","Add learners"]]:[]).concat(isHead()?[["teach","Teaching insights"],["staff","Staff"]]:[]);
+  const tabs=(isAdmin()?[["home","Overview"]]:[]).concat([["list","Learners"],["queue","Assessment"],["att","Attendance"],["cov","Curriculum"],["rep","Report cards"],["par","Parents"],["exams","Exams"+(EXAM_OK&&isAdmin()&&EX.list.some(e=>e.status==="submitted")?` (${EX.list.filter(e=>e.status==="submitted").length} to approve)`:"")],["bank","Question bank"+(pend?` (${pend} to approve)`:"")]]).concat(isAdmin()?[["add","Add learners"]]:[]).concat(isHead()?[["teach","Teaching insights"],["staff","Staff"]]:[]);
   const cur=S.view==="profile"?"list":S.view==="assess"||S.view==="check"?"queue":S.view;
   $("nav").innerHTML=tabs.map(t=>`<button data-t="${t[0]}" ${cur===t[0]?'aria-current="page"':''}>${t[1]}</button>`).join("");
-  $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.pmsg=null;DP.msg="";DP.err="";DP.del=null;if(b.dataset.t==="staff")DP.loaded=false;S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
+  $("nav").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.view=b.dataset.t;S.err="";GAVE={};S.pmsg=null;DP.msg="";DP.err="";DP.del=null;if(b.dataset.t==="staff")DP.loaded=false;if(b.dataset.t==="exams"){EX.loaded=false;EX.mode="list";EX.open=null;EX.msg="";EX.err=""}S.sess=null;S.eq=null;S.wq=null;if(b.dataset.t==="teach")TD=null;if(b.dataset.t==="home")OV.loaded=false;if(b.dataset.t==="att"){AT.loaded=false;TA.loaded=false}if(b.dataset.t==="staff")SD.loaded=false;if(b.dataset.t==="cov")CIDONE=false;if(b.dataset.t==="rep"){S.rmsg=""}S.chk=null;AD.msg="";render()});
   applyPrefs();
   const err=S.err?`<div class="note watch" role="alert">${esc(S.err)} <button class="ghost" id="dismiss" style="padding:2px 10px;font-size:.8rem">Dismiss</button></div>`:"";
   document.body.classList.toggle("kiosk-on",S.view==="kiosk");document.body.classList.toggle("clock-on",S.view==="clock");
-  m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="scan"?scanView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="check"?checkView():teachView());
+  m.innerHTML=err+(S.view==="kiosk"?kioskView():S.view==="clock"?clockView():S.view==="scan"?scanView():S.view==="home"?homeView():S.view==="list"?listView():S.view==="profile"?profileView():S.view==="queue"?queueView():S.view==="assess"?assessView():S.view==="bank"?bankView():S.view==="att"?attView():S.view==="add"?addView():S.view==="staff"?staffView():S.view==="cov"?covView():S.view==="rep"?repView():S.view==="par"?pmView():S.view==="exams"?examsView():S.view==="check"?checkView():teachView());
   const dm=$("dismiss");if(dm)dm.onclick=()=>{S.err="";render()};
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
   if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i))}
@@ -2727,6 +2936,7 @@ function render(){
   if(S.view==="cov"){bindCov();bindTabs();if(COV_OK&&!CIDONE&&!S.covLoading&&!GAVE.cov){S.covLoading=true;loadCurr().then(()=>{S.covLoading=false;render()}).catch(e=>{S.covLoading=false;GAVE.cov=1;fail(e)})}}
   if(S.view==="rep"){bindRep();ensureRep()}
   if(S.view==="par")bindPm();
+  if(S.view==="exams")bindExams();
   if(S.view==="kiosk")bindKiosk();
   if(S.view==="clock")bindClock();
   if(S.view==="scan")bindScan();

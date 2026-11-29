@@ -15,7 +15,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Set up
 
-1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 14 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
+1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 15 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead, then any migration newer than the date at its top. Skip any you already ran.
 2. **Secrets.** In Vercel, open your project, then Settings, then Environment Variables. Add these for Production and Preview:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
@@ -94,6 +94,24 @@ The Print buttons print just the sheet, with the school's name and the date, on 
 - **Report cards, Whole class:** choose a term, then:
   - **Print exam results sheet:** every child's score and KICD level in each area, with averages and signature lines.
   - **Print all report cards:** one A4 page per child.
+
+## Exams (exam bank)
+
+This needs migration 15, run after 12 to 14.
+
+1. **Make an exam:** open the **Exams** tab, then **New exam**. Choose the class, the type (Opener, Mid-term or End-of-term) and a title.
+2. **Choose what it covers:** the app lists **only the sub-strands ticked as taught** on the Curriculum page (this term, or earlier terms too). Tick the ones to include and choose 1 to 3 questions per sub-strand.
+3. **Fill it:** matching approved questions from the question bank are filled in. The rest are left empty for the teacher to write. In the editor you can:
+   - set a picture (an emoji or a word), the question, and what to look for;
+   - move, remove or add questions;
+   - swap one for a bank question.
+4. **Approve it:** the teacher presses **Send for approval**. The director or senior teacher then **Approves** it, **Sends it back to draft**, or **Archives** it. Approved exams stay in the bank. **Make a copy** reuses one in a later term.
+5. **Print the exam:** gives a paper copy for the teacher's file.
+
+**What counts where:**
+- Only **End-of-term** exams count for the report card, the progress graph and the exam results sheet. Scores entered before exams existed still count as before.
+- A class can have only one approved End-of-term exam per term.
+- Exams contain nothing about any child.
 
 ## Curriculum ticks
 

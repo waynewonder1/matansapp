@@ -1803,6 +1803,141 @@ $$;
 revoke all on function public.matan_untick(uuid) from public, anon;
 grant execute on function public.matan_untick(uuid) to authenticated;
 
+-- 11f. the exam bank and class exams (from migration 15)
+-- Migration 15: the exam bank and class exams.
+-- Run once in the Supabase SQL Editor, after migrations 12 to 14. Safe to run again.
+--
+-- 1. exams: one exam for a class and term, of a type (Opener, Mid-term or End-of-term), made from the
+--    sub-strands ticked as taught. Drafts are made by teachers (and later the AI); the director or the
+--    senior teacher approves them. Approved exams stay in the bank for reuse.
+-- 2. exam_items: the questions of an exam, each for one curriculum sub-strand.
+-- 3. A learning outcome for each sub-strand that an exam question is written for (so its scores can be stored
+--    like every other score). These are marked source = 'exam' and never appear in the question bank.
+-- 4. assessment_records can say which exam and question a score belongs to.
+-- 5. Only End-of-term exams (and scores entered before exams existed) count for the report card, the graph and
+--    the exam results sheet. Opener and Mid-term exams are practice.
+
+-- 1. exams
+create table if not exists public.exams (
+  id uuid primary key default gen_random_uuid(),
+  cls text not null check (cls in ('PG', 'PP1', 'PP2')),
+  term_id integer references public.terms(id),
+  kind text not null check (kind in ('opener', 'mid', 'end')),
+  title text not null,
+  instructions text,
+  status text not null default 'draft' check (status in ('draft', 'submitted', 'approved', 'archived')),
+  created_by uuid references public.staff(id),
+  approved_by uuid references public.staff(id),
+  approved_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists exams_cls_term_idx on public.exams (cls, term_id);
+
+-- 2. questions of an exam
+create table if not exists public.exam_items (
+  id uuid primary key default gen_random_uuid(),
+  exam_id uuid not null references public.exams(id) on delete cascade,
+  sort integer not null default 0,
+  area smallint not null check (area between 0 and 4),
+  curriculum_item_id uuid references public.curriculum_items(id),
+  competency_id integer references public.competencies(id),
+  variant_id uuid references public.question_variants(id),
+  shown text,
+  prompt text not null default '',
+  look_for text,
+  touch text,
+  source text not null default 'teacher' check (source in ('bank', 'ai', 'teacher'))
+);
+create index if not exists exam_items_exam_idx on public.exam_items (exam_id, sort);
+
+-- 3. one learning outcome per sub-strand for exam questions
+alter table public.competencies add column if not exists curriculum_item_id uuid references public.curriculum_items(id);
+alter table public.competencies drop constraint if exists competencies_source_check;
+alter table public.competencies add constraint competencies_source_check check (source in ('curriculum', 'teacher', 'exam'));
+
+create or replace function public.matan_exam_competency(p_item uuid, p_area_id integer)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  it record;
+  cid integer;
+begin
+  if not (select public.matan_is_staff()) then raise exception 'Staff only.'; end if;
+  select id into cid from competencies where curriculum_item_id = p_item and source = 'exam' limit 1;
+  if cid is not null then return cid; end if;
+  select * into it from curriculum_items where id = p_item;
+  if not found then raise exception 'This curriculum sub-strand was not found.'; end if;
+  insert into competencies (code, class_id, area_id, strand, sub_strand, description, curriculum_ref, source, curriculum_item_id)
+  values ('EX-' || it.cls || '-A' || it.area || '-' || it.code, (select id from classes where name = it.cls), p_area_id,
+          it.strand, it.code || ' ' || it.name, it.name, 'Curriculum design, sub-strand ' || it.code, 'exam', it.id)
+  on conflict (code) do update set curriculum_item_id = excluded.curriculum_item_id
+  returning id into cid;
+  return cid;
+end;
+$$;
+revoke all on function public.matan_exam_competency(uuid, integer) from public, anon;
+grant execute on function public.matan_exam_competency(uuid, integer) to authenticated;
+
+-- 4. which exam a score belongs to
+alter table public.assessment_records add column if not exists exam_id uuid references public.exams(id);
+alter table public.assessment_records add column if not exists exam_item_id uuid references public.exam_items(id);
+
+-- 5. only End-of-term exams count (plus scores entered before exams existed)
+create or replace view public.area_scores with (security_invoker = true) as
+ select r.learner_id, r.term_id, c.area_id,
+        (round(avg((r.score)::integer)))::integer as score,
+        count(*) as questions_scored
+   from assessment_records r
+   join competencies c on c.id = r.competency_id
+   left join exams e on e.id = r.exam_id
+  where r.rater_role = 'teacher' and r.score ~ '^[0-5]$'
+    and (r.exam_id is null or e.kind = 'end')
+    and not exists (select 1 from assessment_records x where x.revision_of = r.id)
+  group by r.learner_id, r.term_id, c.area_id;
+
+create or replace view public.rater_agreement with (security_invoker = true) as
+ select t.learner_id, t.term_id, t.competency_id,
+        (t.score)::integer as teacher_score, (d.score)::integer as director_score,
+        abs((t.score)::integer - (d.score)::integer) as gap
+   from assessment_records t
+   join assessment_records d on d.learner_id = t.learner_id and d.term_id = t.term_id and d.competency_id = t.competency_id and d.rater_role = 'director'
+   left join exams et on et.id = t.exam_id
+   left join exams ed on ed.id = d.exam_id
+  where t.rater_role = 'teacher' and t.score ~ '^[0-5]$' and d.score ~ '^[0-5]$'
+    and (t.exam_id is null or et.kind = 'end') and (d.exam_id is null or ed.kind = 'end')
+    and not exists (select 1 from assessment_records x where x.revision_of = t.id)
+    and not exists (select 1 from assessment_records x where x.revision_of = d.id);
+
+-- rules: everyone on staff reads exams. A teacher makes drafts for their own class and can change them until they
+-- are approved; only the director or senior teacher approves, archives or changes an approved exam.
+alter table public.exams enable row level security;
+alter table public.exam_items enable row level security;
+
+drop policy if exists exams_read on public.exams;
+create policy exams_read on public.exams for select to authenticated using ((select public.matan_is_staff()));
+drop policy if exists exams_add on public.exams;
+create policy exams_add on public.exams for insert to authenticated
+  with check (created_by = auth.uid() and (select public.matan_can_edit_class(cls))
+              and (status in ('draft', 'submitted') or (select public.matan_is_admin())));
+drop policy if exists exams_change on public.exams;
+create policy exams_change on public.exams for update to authenticated
+  using ((select public.matan_is_admin()) or (created_by = auth.uid() and status in ('draft', 'submitted')))
+  with check ((select public.matan_is_admin()) or (created_by = auth.uid() and status in ('draft', 'submitted')));
+drop policy if exists exams_remove on public.exams;
+create policy exams_remove on public.exams for delete to authenticated
+  using ((select public.matan_is_admin()) or (created_by = auth.uid() and status = 'draft'));
+
+drop policy if exists exam_items_read on public.exam_items;
+create policy exam_items_read on public.exam_items for select to authenticated using ((select public.matan_is_staff()));
+drop policy if exists exam_items_write on public.exam_items;
+create policy exam_items_write on public.exam_items for all to authenticated
+  using ((select public.matan_is_admin()) or exists (select 1 from exams e where e.id = exam_id and e.created_by = auth.uid() and e.status in ('draft', 'submitted')))
+  with check ((select public.matan_is_admin()) or exists (select 1 from exams e where e.id = exam_id and e.created_by = auth.uid() and e.status in ('draft', 'submitted')));
+
 -- 12. new ids carry on after the copied ones
 select setval('public.classes_id_seq', greatest(1, (select coalesce(max(id), 1) from public.classes)));
 select setval('public.learning_areas_id_seq', greatest(1, (select coalesce(max(id), 1) from public.learning_areas)));

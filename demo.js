@@ -25,7 +25,7 @@
   for (const k of ["staff", "learners", "guardians", "assessment_records", "teacher_notes", "attendance", "ai_insights", "parent_messages", "follow_up_actions",
     "score_reviews", "learner_consents", "learner_support_profiles", "learner_health_notes", "learner_needs", "learner_accommodations", "learner_goals",
     "goal_progress", "learner_questions", "learner_question_records", "staff_attendance", "learner_tiers", "learner_reports", "curriculum_coverage",
-    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log", "matan_secrets"]) T[k] = [];
+    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log", "matan_secrets", "exams", "exam_items"]) T[k] = [];
   T.matan_secrets.push({ key: "clock_secret", value: "demo-clock-secret" });
 
   const STAFF = {
@@ -172,6 +172,7 @@
     learner_health_notes: { updated_at: "now" }, teacher_notes: { created_at: "now" }, parent_messages: { sent_at: "now" }, ai_insights: { generated_at: "now" },
     score_reviews: { reviewed_at: "now" }, goal_progress: { entered_at: "now" }, learner_question_records: { support_code: "R0", entered_at: "now" },
     check_records: { entered_at: "now" }, staff_attendance: { created_at: "now" },
+    exams: { status: "draft", created_at: "now", updated_at: "now" }, exam_items: { sort: 0, prompt: "", source: "teacher" },
   };
   function withDefaults(t, row) {
     const r = Object.assign({}, row), d = DEF[t] || {};
@@ -275,6 +276,17 @@
     },
     // matan_erase_learner (migration 12), done the same way as the database function
     rpc: async (fn, a) => {
+      if (fn === "matan_exam_competency") {
+        // one learning outcome per sub-strand for exam questions (migration 15)
+        const have = T.competencies.find((c) => c.curriculum_item_id === a.p_item && c.source === "exam");
+        if (have) return { data: have.id, error: null };
+        const it = T.curriculum_items.find((x) => x.id === a.p_item);
+        if (!it) return { data: null, error: { message: "This curriculum sub-strand was not found." } };
+        const c = withDefaults("competencies", { code: "EX-" + it.cls + "-A" + it.area + "-" + it.code, class_id: CLS[it.cls], area_id: a.p_area_id, strand: it.strand,
+          sub_strand: it.code + " " + it.name, description: it.name, curriculum_ref: "Curriculum design, sub-strand " + it.code, source: "exam", curriculum_item_id: it.id });
+        T.competencies.push(c);
+        return { data: c.id, error: null };
+      }
       if (fn === "matan_untick") {
         const me = T.staff.find((x) => x.id === demo.user);
         if (!me || (me.role !== "head" && me.role !== "senior")) return { data: null, error: { message: "Only the director or the senior teacher can untick a sub-strand." } };
