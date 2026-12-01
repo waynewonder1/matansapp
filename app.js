@@ -1832,12 +1832,17 @@ function examNewView(){
    <p><label class="muted">Title<br><input type="text" id="exf_title" value="${esc(f.title||def)}" style="width:100%;max-width:420px"></label></p>
    <h3 style="margin:14px 0 4px">What the exam covers</h3>
    <p class="muted" style="margin:0 0 6px">Tick any sub-strands. Those ticked as taught on the Curriculum page are marked, so it is easy to test what was taught.</p>
-   <div class="tools" style="margin-bottom:8px"><button class="ghost" id="exf_taught">Tick all taught</button> <button class="ghost" id="exf_alltick">Tick all</button> <button class="ghost" id="exf_none">Clear</button>
+   <div class="tools" style="margin-bottom:8px"><span class="muted">Every subject:</span> <button class="ghost" id="exf_taught">Tick all taught</button> <button class="ghost" id="exf_alltick">Tick all</button> <button class="ghost" id="exf_none">Clear</button>
     <label class="muted"><input type="checkbox" id="exf_only" ${f.only?"checked":""}> Show only taught</label></div>
-   ${A.map(a=>{const all=allItems(f.cls).filter(i=>i.area===a.k),taught=all.filter(i=>taughtWhen(i)),show=f.only?taught:all;
-     return `<div class="exarea"><h4 style="margin:0 0 4px">${esc(a.full)} <span class="muted">· ${taught.length} of ${all.length} taught</span></h4>
+   ${(()=>{const fa=A.some(a=>a.k===f.atab)?f.atab:A[0].k,tk=a=>allItems(f.cls).filter(i=>i.area===a.k&&f.pick[i.id]).length;
+     const a=A.find(x=>x.k===fa),all=allItems(f.cls).filter(i=>i.area===a.k),taught=all.filter(i=>taughtWhen(i)),show=f.only&&taught.length?taught:all;
+     return `<div class="tabs" aria-label="Subjects">${A.map(x=>`<button class="tab" data-exft="${x.k}" aria-selected="${x.k===fa}">${esc(x.n)} · ${tk(x)}</button>`).join("")}</div>
+     <div class="exarea"><h4 style="margin:0 0 4px">${esc(a.full)} <span class="muted">· ${taught.length} of ${all.length} taught · ${tk(a)} ticked</span></h4>
+      <p class="tools" style="margin:0 0 6px"><button class="ghost sm" data-exfa="taught">Tick taught in ${esc(a.n)}</button> <button class="ghost sm" data-exfa="all">Tick all in ${esc(a.n)}</button> <button class="ghost sm" data-exfa="none">Clear ${esc(a.n)}</button></p>
+      ${f.only&&!taught.length?`<p class="muted" style="margin:0 0 4px">Nothing in ${esc(a.n)} is ticked as taught on the Curriculum page yet, so all ${all.length} are shown.</p>`:""}
       ${show.length?show.map(i=>{const tw=taughtWhen(i);return `<label class="acc" style="display:flex;gap:8px;padding:3px 0"><input type="checkbox" data-expick="${i.id}" ${f.pick[i.id]?"checked":""}><span><b>${esc(i.code)}</b> ${esc(i.name)} ${tw==="now"?'<span class="tag ok">Taught this term</span>':tw==="earlier"?'<span class="tag">Taught earlier</span>':""}</span></label>`}).join("")
-      :`<p class="muted" style="margin:0">Nothing ticked as taught here yet. Untick “Show only taught” to choose from all ${all.length}.</p>`}</div>`}).join("")}
+      :`<p class="muted" style="margin:0">Nothing ticked as taught here yet. Untick “Show only taught” to choose from all ${all.length}.</p>`}</div>
+     ${(()=>{const none=A.filter(x=>!tk(x));return `<p style="margin:8px 0 0"><b>This exam will cover:</b> ${A.map(x=>`${esc(x.n)} ${tk(x)}`).join(" · ")}</p>`+(none.length&&none.length<A.length?`<div class="note tip">${none.map(x=>esc(x.n)).join(", ")} ${none.length===1?"has":"have"} nothing ticked, so the exam will have no questions there. Open ${none.length===1?"its tab":"their tabs"} to tick sub-strands (you can also add them later in the exam).</div>`:"")})()}`})()}
    ${(()=>{const n=allItems(f.cls).filter(i=>f.pick[i.id]&&!taughtWhen(i)).length;return n?`<div class="note tip">${n} ticked sub-strand${n===1?" has":"s have"} not been marked as taught yet. That is allowed: check the children have learned ${n===1?"it":"them"}.</div>`:""})()}
    <p style="margin:12px 0 0"><label class="muted">Questions per sub-strand <select id="exf_per">${[1,2,3].map(n=>`<option ${f.per===n?"selected":""}>${n}</option>`).join("")}</select></label>
     <label class="muted" style="margin-left:12px"><input type="checkbox" id="exf_bank" ${f.bank?"checked":""}> Use matching approved questions from the question bank</label></p>
@@ -1862,10 +1867,16 @@ function examEditView(){
        <label class="muted" style="flex:1;min-width:200px">Look for<br><textarea data-exal="${i.id}" rows="2" style="width:100%">${esc(i.adapted_look_for||"")}</textarea></label></div></details>`:""}
      ${QA(e.cls,i.area).length?`<label class="muted">Swap for a bank question <select data-exswap="${i.id}"><option value="">Choose…</option>${QA(e.cls,i.area).map(b=>`<option value="${b.va}">${esc((b.sub?b.sub+": ":"")+b.a).slice(0,110)}</option>`).join("")}</select></label>`:""}`
      :`<p style="margin:4px 0"><span class="big-sm">${esc(i.shown||"")}</span> ${esc(i.prompt||"")}</p>${i.look_for?`<p class="muted" style="margin:0">Look for: ${esc(i.look_for)}</p>`:""}${i.adapted?`<p style="margin:4px 0 0"><span class="tag">Tier C</span> ${esc(i.adapted)}${i.adapted_look_for?` <span class="muted">· Look for: ${esc(i.adapted_look_for)}</span>`:""}</p>`:""}`}</div>`;
-  let n=0;
-  const body=A.map(a=>{const g=its.filter(i=>i.area===a.k);const subs=[...new Set(g.map(i=>i.curriculum_item_id).filter(Boolean))];
-    return g.length||ed?`<h3 style="margin:18px 0 6px">${esc(a.full)} <span class="muted">(${g.length})</span></h3>${g.map(i=>q(i,++n)).join("")}
-     ${ed&&subs.length?`<p style="margin:4px 0 0"><select data-exaddsub="${a.k}">${subs.map(id=>`<option value="${id}">${esc(sub({curriculum_item_id:id}))}</option>`).join("")}</select> <button class="ghost" data-exadd="${a.k}">Add a question</button></p>`:""}`:""}).join("");
+  const num={};A.forEach(a=>its.filter(i=>i.area===a.k).forEach(i=>{num[i.id]=Object.keys(num).length+1}));
+  const cnt=k=>its.filter(i=>i.area===k).length,at=EX.atab&&EX.atab[e.id]!=null?EX.atab[e.id]:(A.find(a=>cnt(a.k))||A[0]).k;
+  const etabs=`<div class="tabs" aria-label="Subjects">${A.map(a=>`<button class="tab" data-exat="${a.k}" aria-selected="${at===a.k}">${esc(a.n)} (${cnt(a.k)})</button>`).join("")}<button class="tab" data-exat="all" aria-selected="${at==="all"}">All subjects (${its.length})</button></div>`;
+  const body=etabs+A.filter(a=>at==="all"||a.k===at).map(a=>{const g=its.filter(i=>i.area===a.k),inEx=new Set(g.map(i=>i.curriculum_item_id).filter(Boolean)),rk=i=>inEx.has(i.id)?0:taughtWhen(i)?1:2;
+    const subs=[...new Set([...inEx,...allItems(e.cls).filter(i=>i.area===a.k).sort((x,y)=>rk(x)-rk(y)).map(i=>i.id)])];
+    const missT=allItems(e.cls).filter(i=>i.area===a.k&&taughtWhen(i)&&!inEx.has(i.id)).length;
+    return g.length||ed||at!=="all"?`<h3 style="margin:18px 0 6px">${esc(a.full)} <span class="muted">(${g.length})</span></h3>${g.map(i=>q(i,num[i.id])).join("")}
+     ${!g.length?`<p class="muted" style="margin:0 0 6px">No questions for ${esc(a.n)} yet.${ed?" Add some below, then press “Fill … with AI” above, or write them yourself.":""}</p>`:""}
+     ${ed&&missT?`<p style="margin:6px 0 0"><button class="primary" data-exaddall="${a.k}">Add a question for each taught ${esc(a.n)} sub-strand (${missT})</button></p>`:""}
+     ${ed&&subs.length?`<p style="margin:4px 0 0"><select data-exaddsub="${a.k}">${subs.map(id=>{const c=ciById(id),tw=c&&taughtWhen(c);return `<option value="${id}">${esc(sub({curriculum_item_id:id}))}${inEx.has(id)?"":tw==="now"?" (taught this term)":tw==="earlier"?" (taught earlier)":""}</option>`}).join("")}</select> <button class="ghost" data-exadd="${a.k}">Add a question</button></p>`:""}`:""}).join("");
   const admin=isAdmin(),mineE=e.created_by===ME.id;
   return `<div class="panel"><p style="margin:0"><button class="ghost" id="ex_back">Back to exams</button></p>
    <h2 style="margin:10px 0 2px">${esc(e.title)}</h2>
@@ -1896,7 +1907,7 @@ function examEditView(){
     ${admin&&e.status==="approved"?`<button class="ghost" id="ex_archive">Archive</button>`:""}
     ${admin&&e.status==="archived"?`<button class="ghost" id="ex_unarchive">Bring back to the bank</button>`:""}
     ${e.status==="approved"||e.status==="archived"?`<button class="ghost" id="ex_copy">Make a copy for ${esc(CUR)}</button>`:""}
-    <button class="ghost" id="ex_print">Print the exam</button>
+    <button class="ghost" id="ex_print">Print the full exam (all subjects)</button>
     ${(admin||mineE)&&e.status==="draft"&&!exUsed(e)?`<button class="ghost" id="ex_delete">Delete draft</button>`:""}</div></div>`;
 }
 // keep what was typed before the page is redrawn
@@ -2109,6 +2120,9 @@ function bindExams(){
   on("exf_taught",()=>{keepTitle();f.pick={};allItems(f.cls).filter(i=>taughtWhen(i)).forEach(i=>{f.pick[i.id]=true});rr()});
   const fo2=$("exf_only");if(fo2)fo2.onchange=()=>{keepTitle();f.only=fo2.checked;rr()};
   on("exf_none",()=>{keepTitle();f.pick={};rr()});
+  document.querySelectorAll("[data-exft]").forEach(b=>b.onclick=()=>{keepTitle();f.atab=+b.dataset.exft;rr()});
+  document.querySelectorAll("[data-exfa]").forEach(b=>b.onclick=()=>{keepTitle();const A=AR(f.cls),fa=A.some(a=>a.k===f.atab)?f.atab:A[0].k,w=b.dataset.exfa;
+    allItems(f.cls).filter(i=>i.area===fa).forEach(i=>{f.pick[i.id]=w==="all"||(w==="taught"&&!!taughtWhen(i))});rr()});
   on("exf_cancel",()=>{EX.mode="list";say("");render()});
   on("exf_go",async()=>{
     keepTitle();if(S.saving)return;
@@ -2142,8 +2156,13 @@ function bindExams(){
   document.querySelectorAll("[data-exrm]").forEach(b=>b.onclick=()=>{exGrab();const k=its.findIndex(i=>i.id===b.dataset.exrm);if(k>=0)its.splice(k,1);rr()});
   document.querySelectorAll("[data-exswap]").forEach(x=>x.onchange=()=>{exGrab();const i=its.find(y=>y.id===x.dataset.exswap),q=QA(e.cls,i.area).find(b=>b.va===x.value);if(!q)return;
     Object.assign(i,{competency_id:q.id,variant_id:q.va,shown:q.s,prompt:q.a,look_for:q.l,touch:q.t||null,source:"bank"});rr()});
+  document.querySelectorAll("[data-exat]").forEach(b=>b.onclick=()=>{exGrab();EX.atab=EX.atab||{};EX.atab[e.id]=b.dataset.exat==="all"?"all":+b.dataset.exat;rr()});
+  document.querySelectorAll("[data-exaddall]").forEach(b=>b.onclick=()=>{exGrab();const a=+b.dataset.exaddall,have=new Set(its.filter(i=>i.area===a).map(i=>i.curriculum_item_id));
+    const add=allItems(e.cls).filter(i=>i.area===a&&taughtWhen(i)&&!have.has(i.id)).map(c=>({id:uuid(),area:a,curriculum_item_id:c.id,competency_id:null,variant_id:null,shown:"",prompt:"",look_for:"",touch:null,source:"teacher"}));
+    let at=its.map(i=>i.area).lastIndexOf(a);if(at<0)at=its.map(i=>i.area<a).lastIndexOf(true);its.splice(at+1,0,...add);
+    EX.msg=`Added ${add.length} empty question${add.length===1?"":"s"}. Press “Fill … with AI” at the top, or write them yourself, then Save changes.`;EX.err="";rr()});
   document.querySelectorAll("[data-exadd]").forEach(b=>b.onclick=()=>{exGrab();const a=+b.dataset.exadd,sel=document.querySelector(`[data-exaddsub="${a}"]`);
-    const at=its.map(i=>i.area).lastIndexOf(a);its.splice(at+1,0,{id:uuid(),area:a,curriculum_item_id:sel?sel.value:null,competency_id:null,variant_id:null,shown:"",prompt:"",look_for:"",touch:null,source:"teacher"});rr()});
+    let at=its.map(i=>i.area).lastIndexOf(a);if(at<0)at=its.map(i=>i.area<a).lastIndexOf(true);its.splice(at+1,0,{id:uuid(),area:a,curriculum_item_id:sel?sel.value:null,competency_id:null,variant_id:null,shown:"",prompt:"",look_for:"",touch:null,source:"teacher"});rr()});
   const act=async(fn,ok)=>{if(S.saving)return;S.saving=true;say("");try{await fn();say(ok)}catch(er){say((er&&er.message)||String(er),true)}finally{S.saving=false;render()}};
   const aiAct=async fn=>{if(S.saving||EX.ai)return;S.saving=true;say("");try{await fn()}catch(er){EX.ai="";say("The AI could not finish: "+((er&&er.message)||String(er))+" What it wrote so far is kept: press Save changes.",true)}finally{S.saving=false;EX.ai="";render()}};
   const ad=$("exi_ad");if(ad)ad.onchange=()=>{EX.adOn=ad.checked};

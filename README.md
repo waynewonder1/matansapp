@@ -100,18 +100,19 @@ The Print buttons print just the sheet, with the school's name and the date, on 
 This needs migration 15, run after 12 to 14.
 
 1. **Make an exam:** open the **Exams** tab, then **New exam**. Choose the class, the type (Opener, Mid-term or End-of-term) and a title.
-2. **Choose what it covers:** every sub-strand of the class is listed. Those ticked as taught on the Curriculum page are marked "Taught this term" or "Taught earlier", and are ticked to start with. Use **Tick all taught**, **Tick all**, **Clear**, or **Show only taught** to shorten the list. Sub-strands not yet taught can be chosen too; a note asks to check the children have learned them. Choose 1 to 3 questions per sub-strand.
+2. **Choose what it covers:** there is one tab per subject (Language, Maths, Environment, Creative, Christian RE), each showing how many sub-strands are ticked, and a line "This exam will cover: …" with a warning for any subject left empty. Each tab has its own **Tick taught / Tick all / Clear** buttons. Every sub-strand of the class is listed. Those ticked as taught on the Curriculum page are marked "Taught this term" or "Taught earlier", and are ticked to start with. Use **Tick all taught**, **Tick all**, **Clear**, or **Show only taught** to shorten the list. Sub-strands not yet taught can be chosen too; a note asks to check the children have learned them. Choose 1 to 3 questions per sub-strand.
 3. **Fill it:** matching approved questions from the question bank are filled in. The rest are left empty for the teacher to write. In the editor you can:
    - set a picture (an emoji or a word), the question, and what to look for;
    - move, remove or add questions;
-   - swap one for a bank question.
+   - swap one for a bank question;
+   - use the subject tabs (with question counts) and **All subjects** to see the whole exam. A subject with no questions can be filled with **Add a question for each taught … sub-strand**, then **Fill the empty questions with AI**, or one at a time from any of its sub-strands.
 3b. **Exam helper (AI):**
    - On the new-exam form, add instructions (for example "simple words, use real objects"). Leave "Fill … using AI straight away" ticked, and the AI writes every question the question bank could not fill, plus adapted versions for Tier C children.
    - In the editor, **Fill the empty questions with AI** does the same at any time.
    - **Ask the AI** takes requests such as "make question 3 easier" or "add more counting".
    - The AI (`api/ai-exam.js`) only receives the class, the learning areas, the sub-strands, the questions and your instructions, never anything about a child. Everything it writes is a draft that a person reads, and the exam is still approved by the director or senior teacher.
 4. **Approve it:** the teacher presses **Send for approval**. The director or senior teacher then **Approves** it, **Sends it back to draft**, or **Archives** it. Approved exams stay in the bank. **Make a copy** reuses one in a later term.
-5. **Print the exam:** gives a paper copy for the teacher's file.
+5. **Print the full exam (all subjects):** gives one paper copy of every subject for the teacher's file.
 6. **Children in Tier C:** each question can have an **adapted version**: simpler words, real objects or touch, with its own "look for". The editor shows how many children in the class are in Tier C, and how many adapted versions are written. When a Tier C child is assessed, the adapted version is shown, or the normal question where none is written. (These columns were added to migration 15 on 30 Nov 2026: if you ran it before then, run it again.)
 7. **Assess the class with it:** on an approved exam press **Assess [class] with this exam**, or open the **Assessment** tab and choose the exam in the **Exam** row. Then:
    - Call each child and score each question 0 to 5, NA or DA, the same as before.
