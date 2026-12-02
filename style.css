@@ -291,3 +291,11 @@ body.exams-on .autoplan{bottom:96px}
 .mk-done{color:var(--muted);background:var(--bg);font-weight:600}
 .mk .mk-n .tag{white-space:nowrap;font-size:.7rem;padding:1px 6px}
 @media (max-width:600px){.mk .mk-n{min-width:7em}}
+
+/* assessment: how many questions, and which are scored */
+.qplan{border:2px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 12px;background:var(--surface)}
+.qplan .qnow{margin:6px 0;font-size:1.1em}
+.qdots{display:flex;flex-wrap:wrap;gap:4px}
+.qdots .qdot{min-height:34px;min-width:34px;padding:0 4px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;font-size:.85em;cursor:pointer}
+.qdots .qdot.on{background:var(--good);border-color:var(--good);color:var(--onaccent)}
+.qdots .qdot[aria-current="true"]{outline:3px solid var(--accent);outline-offset:1px}

@@ -1942,6 +1942,41 @@ create policy exam_items_write on public.exam_items for all to authenticated
   using ((select public.matan_is_admin()) or exists (select 1 from exams e where e.id = exam_id and e.created_by = auth.uid() and e.status in ('draft', 'submitted')))
   with check ((select public.matan_is_admin()) or exists (select 1 from exams e where e.id = exam_id and e.created_by = auth.uid() and e.status in ('draft', 'submitted')));
 
+-- 11g. score saving without a rule loop (from migration 16)
+-- Migration 16: fix "infinite recursion detected in policy for relation assessment_records".
+-- Run once in the Supabase SQL Editor. Safe to run again.
+--
+-- The rule that lets staff save a score (add_records) also checks, for a correction, that the score being
+-- corrected is your own. It did that by reading assessment_records inside assessment_records' own rule, so the
+-- database went round in a loop and refused every new score. The check now goes through a small function that
+-- reads the table directly (security definer), so there is no loop. Who may save what is exactly as before.
+
+create or replace function public.matan_is_my_record(p_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from assessment_records where id = p_id and rater_id = auth.uid());
+$$;
+revoke all on function public.matan_is_my_record(uuid) from public, anon;
+grant execute on function public.matan_is_my_record(uuid) to authenticated;
+
+drop policy if exists add_records on public.assessment_records;
+create policy add_records on public.assessment_records for insert to authenticated
+  with check (
+    ((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids()))
+    and rater_id = auth.uid()
+    and rater_role = case public.staff_role() when 'head' then 'director' else 'teacher' end
+    and (revision_of is null or public.matan_is_my_record(revision_of)));
+
+
+
+-- check: should show one row, uses_function = true
+select policyname, with_check like '%matan_is_my_record%' as uses_function
+from pg_policies where tablename = 'assessment_records' and policyname = 'add_records';
+
 -- 12. new ids carry on after the copied ones
 select setval('public.classes_id_seq', greatest(1, (select coalesce(max(id), 1) from public.classes)));
 select setval('public.learning_areas_id_seq', greatest(1, (select coalesce(max(id), 1) from public.learning_areas)));

@@ -1087,7 +1087,7 @@ function profileView(){
    <dl class="facts"><div><dt>Class</dt><dd>${l.cls}</dd></div><div><dt>Class teacher</dt><dd>${esc(TEACH[l.cls]||"")}</dd></div><div><dt>Age</dt><dd>${l.age!==null?l.age+" years":"—"}</dd></div><div><dt>Joined</dt><dd>${l.joined||"—"}</dd></div>
    <div><dt>Attendance</dt><dd>${l.att!==null?l.att+"%":"Not recorded"}</dd></div><div><dt>Guardian</dt><dd>${esc(l.guardian||"—")}</dd></div><div><dt>Guardian phone</dt><dd>${esc(l.phone||"—")}</dd></div><div><dt>Average score</dt><dd>${c?f1(avg(c))+" out of 5":"—"}</dd></div></dl>
    ${ME.role==="head"?(S.leave===l.id?`<p class="note watch" style="margin:8px 0">Mark ${esc(l.name)} as having left Matan? They disappear from the lists. Their records are kept. <button class="ghost" id="leaveyes" style="padding:2px 10px;font-size:.8rem">Yes, mark as left</button> <button class="ghost" id="leaveno" style="padding:2px 10px;font-size:.8rem">Cancel</button></p>`:`<button class="ghost" id="dpexp" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem" ${DP.busy===l.id?"disabled":""}>${DP.busy===l.id?"Preparing…":"Download everything about "+esc(l.name.split(" ")[0])}</button><button class="ghost" id="leavebtn" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">Mark as left school</button>`):""}${S.pmsg&&S.pmsg.id===l.id?`<div class="note ${S.pmsg.bad?"watch":"good"}" role="status" style="margin:8px 0 0">${esc(S.pmsg.t)}</div>`:""}
-   ${[0,1,2,3,4].every(a=>mineSaved(l,a))?`<span class="tag ok">${CUR} done</span>`:`<button class="primary" id="go" style="margin-top:8px">${[0,1,2,3,4].some(a=>mineSaved(l,a))?"Continue":"Start"} ${endExam(l.cls)?esc(endExam(l.cls).title):CUR+" end-of-term exam"}</button>`}
+   ${[0,1,2,3,4].every(a=>mineSaved(l,a))?`<span class="tag ok">${CUR} done</span>`:`<button class="primary" id="go" style="margin-top:8px">${[0,1,2,3,4].some(a=>mineSaved(l,a))?"Continue":"Start"} ${(()=>{const e=qExam(l.cls);return e?esc(KIND[e.kind]+": "+e.title):CUR+" assessment (whole question bank)"})()}</button>`}
    ${CHK_OK&&canEdit(l)?`<button class="ghost" id="gochk" style="margin-top:8px">Small check</button>`:""} ${has(l)?`<button class="ghost" id="gorep" style="margin-top:8px">Report card</button>`:""}</div></div>
   ${termPanel(l)}
   ${c?`<div class="panel"><h2>Latest scores</h2><p class="muted">${l.labels[l.labels.length-1]}</p>
@@ -1114,7 +1114,7 @@ function bindProfile(){
   $("back").onclick=()=>{S.view="list";S.rev=null;render()};
   bindSupport(l);bindPlan(l);bindTier(l);
   if(!l.loaded)return;
-  const go=$("go");if(go)go.onclick=()=>begin(l.id,endExam(l.cls)?endExam(l.cls).id:null);
+  const go=$("go");if(go)go.onclick=()=>{const e=qExam(l.cls);begin(l.id,e?e.id:null)};
   [["gochk",()=>beginCheck(l.id)],["gochk2",()=>beginCheck(l.id)],["gorep",()=>{S.rcls=l.cls;S.rsel=l.id;S.rterm=null;S.view="rep";render()}]].forEach(([id,f])=>{const e=$(id);if(e)e.onclick=f});
   const lb=$("leavebtn");if(lb)lb.onclick=()=>{S.leave=l.id;rr()};
   const dx=$("dpexp");if(dx)dx.onclick=()=>exportLearner(l.id).then(()=>{S.pmsg={id:l.id,t:DP.err||DP.msg,bad:!!DP.err};DP.err="";DP.msg="";rr()});
@@ -1250,8 +1250,10 @@ async function begin(id,exId){
 function assessView(){
   const s=S.sess,l=byId(s.id),A=s.area,qs=sQs(l,s,A),fn=l.name.split(" ")[0],who=ME.role==="head"?"Director":"Teacher",ex=s.ex,mid=ex&&ex.kind!=="end",areas=sAreas(s);
   const nextL=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!(mid?exAreas(ex,ex.its).every(a=>exAreaDone(x,{id:ex.id},a)):done(x)));
-  const tabs=`<div class="tabs" role="tablist" aria-label="Learning areas">${AR(l.cls).filter(a=>areas.includes(a.k)).map(a=>`<button class="tab" role="tab" data-a="${a.k}" aria-selected="${a.k===A}" tabindex="${a.k===A?0:-1}">${sDone(l,s,a.k)?"✓ ":""}${a.n}</button>`).join("")}</div>`;
+  const tabs=`<div class="tabs" role="tablist" aria-label="Learning areas">${AR(l.cls).filter(a=>areas.includes(a.k)).map(a=>`<button class="tab" role="tab" data-a="${a.k}" aria-selected="${a.k===A}" tabindex="${a.k===A?0:-1}">${sDone(l,s,a.k)?"✓ ":""}${a.n} (${sQs(l,s,a.k).length})</button>`).join("")}</div>`;
   const head=`<div class="who"><div style="display:flex;gap:12px;align-items:center">${av(l,56)}<div><h2>Now assessing: ${esc(l.name)}</h2><span class="muted">${l.cls} · ${esc(TEACH[l.cls]||"")} · ${CUR} · scoring as ${who}</span>${ex?`<br><span class="tag${mid?"":" ok"}">${esc(KIND[ex.kind])}: ${esc(ex.title)}</span>${mid?' <span class="muted">Does not change the report card.</span>':""}`:""}</div></div><button class="ghost" id="toq">Back to class list</button></div>`;
+  const bankNote=ex?"":(()=>{const xs=qExams(l.cls);
+    return `<div class="note ${xs.length?"watch":"tip"}" role="note"><b>No exam chosen:</b> this asks every approved question in the question bank (${qs.length} for ${esc(AR(l.cls)[A].n)}).${xs.length?` For a short exam, use one of ${esc(l.cls)}'s approved exams:<br>${xs.map(e=>`<button class="primary sm" data-useex="${e.id}" style="margin:6px 6px 0 0">${esc(KIND[e.kind])}: ${esc(e.title)}</button>`).join("")}`:` To give a short exam instead, make one on the Exams page and have it approved.`}</div>`})();
   qs.forEach((q,i)=>{if(q.adv&&s.ad[A][i]===undefined)s.ad[A][i]=true});  // an adapted question counts as an adapted task
   const fbNote=ex&&qs.length&&qs[0].fb?`<div class="note tip" role="note">“${esc(ex.title)}” has no questions for ${esc(AR(l.cls)[A].full)}, so the approved questions from the question bank are used for this area.</div>`:"";
   const tcNote=ex&&ADAPT_OK&&l.tier&&l.tier.confirmed==="C"?(()=>{const g=ex.its.filter(i=>i.area===A),n=g.filter(i=>String(i.adapted||"").trim()).length;
@@ -1266,7 +1268,11 @@ function assessView(){
   const idx=qs.map((_,i)=>i),graded=idx.filter(i=>g[i]!==undefined),missing=idx.filter(i=>g[i]===undefined),tn=graded.map(i=>g[i]).filter(num);
   const score=tn.length?Math.round(avg(tn)):null,sts={};
   qs.forEach((x,i)=>{if(x.st&&num(g[i]))(sts[x.st]=sts[x.st]||[]).push(g[i])});
-  return head+tabs+accBanner(l)+fbNote+tcNote+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`
+  const tot=areas.reduce((t,k)=>t+sQs(l,s,k).length,0),left=missing.length;
+  const plan=`<div class="qplan" role="status"><p style="margin:0"><b>${tot} question${tot===1?"":"s"} to assess</b> for ${esc(fn)}: ${AR(l.cls).filter(a=>areas.includes(a.k)).map(a=>`${sDone(l,s,a.k)?"✓ ":""}${esc(a.n)} ${sQs(l,s,a.k).length}`).join(" · ")}</p>
+   <p class="qnow"><b>${esc(AR(l.cls)[A].n)}: question ${s.qi+1} of ${n}</b> <span class="muted">· ${graded.length} scored · ${left} left${left?"":" · press “Done assessing” below"}</span></p>
+   <div class="qdots" aria-label="Questions in ${esc(AR(l.cls)[A].n)}">${idx.map(i=>`<button class="qdot${g[i]!==undefined?" on":""}" data-qdot="${i}" aria-current="${i===s.qi}" aria-label="Question ${i+1}${g[i]!==undefined?", scored "+g[i]:", not scored"}">${i+1}</button>`).join("")}</div></div>`;
+  return head+tabs+bankNote+plan+accBanner(l)+fbNote+tcNote+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`
   <div class="stage">${isSpecial(l)?`<p class="muted" style="margin:0 0 8px"><b>Common questions</b> (adapt them for ${esc(fn)} as needed)</p>`:""}<p class="muted" style="margin:0 0 8px">${AR(l.cls)[A].full} · Question ${s.qi+1} of ${n} · ${q.src}</p>
    ${q.st?`<p class="muted" style="margin:0 0 8px"><b>${esc(q.c)}</b> · ${esc(q.st)}${q.sub?" · "+esc(q.sub):""}${q.ref?" · "+esc(q.ref):""}</p>`:""}
    ${isBlind(l)&&!s.pic?`<p class="muted" style="margin:0 0 8px"><b>Picture hidden.</b> Read the question aloud and use real objects ${esc(fn)} can touch. <button class="ghost" id="showpic">Show picture</button></p>`:`<div class="big">${q.s}</div>`}<p class="ask">${esc(txt)}</p>${blindNote(l,q,g,au,s.qi)}
@@ -1305,6 +1311,11 @@ function bindAssess(){
   bindXq(l,A,s);
   const on=(id,f)=>{const e=$(id);if(e)e.onclick=f};
   on("toq",()=>{S.view="queue";S.sess=null;render()});
+  document.querySelectorAll("[data-qdot]").forEach(b=>b.onclick=()=>{s.qi=+b.dataset.qdot;rr()});
+  document.querySelectorAll("[data-useex]").forEach(b=>b.onclick=()=>{
+    const typed=s.g.some(a=>a.some(v=>v!==undefined&&v!==null&&v!==""));
+    if(typed&&!confirm("The scores you have picked here are not saved yet and will be dropped. Switch to the exam?"))return;
+    (S.qex=S.qex||{})[l.cls]=b.dataset.useex;begin(l.id,b.dataset.useex)});
   on("toprof",()=>{S.sel=l.id;S.view="profile";S.sess=null;render()});
   on("goplan",()=>{S.sel=l.id;S.view="profile";S.sess=null;render()});
   on("nextl",()=>{const ex=s.ex,mid=ex&&ex.kind!=="end",n=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!(mid?exAreas(ex,ex.its).every(a=>exAreaDone(x,{id:ex.id},a)):done(x)));if(n)begin(n.id,ex?ex.id:null)});

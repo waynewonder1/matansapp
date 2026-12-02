@@ -97,7 +97,7 @@ The Print buttons print just the sheet, with the school's name and the date, on 
 
 ## Exams (exam bank)
 
-This needs migration 15, run after 12 to 14.
+This needs migration 15, run after 12 to 14. Also run **migration 16**: without it the live database refuses to save scores with "infinite recursion detected in policy for relation assessment_records".
 
 1. **Make an exam:** open the **Exams** tab, then **New exam**. Choose the class, the type (Opener, Mid-term or End-of-term) and a title.
 2. **Choose what it covers:** there is one tab per subject (Language, Maths, Environment, Creative, Christian RE), each showing how many sub-strands are ticked, and a line "This exam will cover: …" with a warning for any subject left empty. Each tab has its own **Tick taught / Tick all / Clear** buttons. Every sub-strand of the class is listed. Those ticked as taught on the Curriculum page are marked "Taught this term" or "Taught earlier", and are ticked to start with. Use **Tick all taught**, **Tick all**, **Clear**, or **Show only taught** to shorten the list. Sub-strands not yet taught can be chosen too; a note asks to check the children have learned them. Choose 1 to 3 questions per sub-strand.
