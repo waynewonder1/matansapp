@@ -1087,7 +1087,10 @@ function profileView(){
    <dl class="facts"><div><dt>Class</dt><dd>${l.cls}</dd></div><div><dt>Class teacher</dt><dd>${esc(TEACH[l.cls]||"")}</dd></div><div><dt>Age</dt><dd>${l.age!==null?l.age+" years":"—"}</dd></div><div><dt>Joined</dt><dd>${l.joined||"—"}</dd></div>
    <div><dt>Attendance</dt><dd>${l.att!==null?l.att+"%":"Not recorded"}</dd></div><div><dt>Guardian</dt><dd>${esc(l.guardian||"—")}</dd></div><div><dt>Guardian phone</dt><dd>${esc(l.phone||"—")}</dd></div><div><dt>Average score</dt><dd>${c?f1(avg(c))+" out of 5":"—"}</dd></div></dl>
    ${ME.role==="head"?(S.leave===l.id?`<p class="note watch" style="margin:8px 0">Mark ${esc(l.name)} as having left Matan? They disappear from the lists. Their records are kept. <button class="ghost" id="leaveyes" style="padding:2px 10px;font-size:.8rem">Yes, mark as left</button> <button class="ghost" id="leaveno" style="padding:2px 10px;font-size:.8rem">Cancel</button></p>`:`<button class="ghost" id="dpexp" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem" ${DP.busy===l.id?"disabled":""}>${DP.busy===l.id?"Preparing…":"Download everything about "+esc(l.name.split(" ")[0])}</button><button class="ghost" id="leavebtn" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">Mark as left school</button>`):""}${S.pmsg&&S.pmsg.id===l.id?`<div class="note ${S.pmsg.bad?"watch":"good"}" role="status" style="margin:8px 0 0">${esc(S.pmsg.t)}</div>`:""}
-   ${[0,1,2,3,4].every(a=>mineSaved(l,a))?`<span class="tag ok">${CUR} done</span>`:`<button class="primary" id="go" style="margin-top:8px">${[0,1,2,3,4].some(a=>mineSaved(l,a))?"Continue":"Start"} ${(()=>{const e=qExam(l.cls);return e?esc(KIND[e.kind]+": "+e.title):CUR+" assessment (whole question bank)"})()}</button>`}
+   ${(()=>{const e=qExam(l.cls),st=profExamState(l,e),nm=e?esc(KIND[e.kind]+": "+e.title):CUR+" assessment (whole question bank)";
+     if(st==="done")return `<span class="tag ok" style="margin-top:8px;display:inline-block;padding:8px 12px">✓ ${nm}: assessed</span> <span class="muted" style="font-size:.85rem">To change a mark, use “Correct mine” in the records below.</span>`;
+     if(st==="loading")return `<span class="muted" style="margin-top:8px;display:inline-block">Checking ${nm}…</span>`;
+     return `<button class="primary" id="go" style="margin-top:8px">${st==="some"?"Continue":"Start"} ${nm}</button>`})()}
    ${CHK_OK&&canEdit(l)?`<button class="ghost" id="gochk" style="margin-top:8px">Small check</button>`:""} ${has(l)?`<button class="ghost" id="gorep" style="margin-top:8px">Report card</button>`:""}</div></div>
   ${termPanel(l)}
   ${c?`<div class="panel"><h2>Latest scores</h2><p class="muted">${l.labels[l.labels.length-1]}</p>
@@ -1115,6 +1118,8 @@ function bindProfile(){
   bindSupport(l);bindPlan(l);bindTier(l);
   if(!l.loaded)return;
   const go=$("go");if(go)go.onclick=()=>{const e=qExam(l.cls);begin(l.id,e?e.id:null)};
+  {const e=qExam(l.cls);if(e&&e.kind!=="end"&&!EX.items[e.id]&&!GAVE["exi"+e.id]&&!S["pxi"+e.id]){S["pxi"+e.id]=1;
+    loadExamItems(e.id).then(()=>{if(S.view==="profile")rr()}).catch(()=>{GAVE["exi"+e.id]=1;if(S.view==="profile")rr()}).finally(()=>{delete S["pxi"+e.id]})}}
   [["gochk",()=>beginCheck(l.id)],["gochk2",()=>beginCheck(l.id)],["gorep",()=>{S.rcls=l.cls;S.rsel=l.id;S.rterm=null;S.view="rep";render()}]].forEach(([id,f])=>{const e=$(id);if(e)e.onclick=f});
   const lb=$("leavebtn");if(lb)lb.onclick=()=>{S.leave=l.id;rr()};
   const dx=$("dpexp");if(dx)dx.onclick=()=>exportLearner(l.id).then(()=>{S.pmsg={id:l.id,t:DP.err||DP.msg,bad:!!DP.err};DP.err="";DP.msg="";rr()});
@@ -1186,7 +1191,7 @@ function queueView(){
     :"End-of-term exam from the question bank: call a learner, then assess them one area at a time. Only end-of-term scores feed the graph, trend and report card."}</p>
   ${CHK_OK?`<div class="tools"><button class="chip" data-qm="exam" aria-pressed="${!chk}">Exam</button><button class="chip" data-qm="check" aria-pressed="${chk}">Small check</button></div>`:""}
   <div class="tools">${visCls().map(x=>`<button class="chip" data-c="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
-  ${!chk&&EXAM_OK?`<div class="tools"><span class="muted">Exam</span>${xs.map(x=>`<button class="chip" data-qex="${x.id}" aria-pressed="${!!e&&e.id===x.id}">${esc(KIND[x.kind])}: ${esc(x.title)}</button>`).join("")}
+  ${!chk&&EXAM_OK?`<div class="tools"><span class="muted">Exam</span>${xs.map(x=>`<button class="chip" data-qex="${x.id}" aria-pressed="${!!e&&e.id===x.id}">${esc(KIND[x.kind])}: ${esc(x.title)}${xs.filter(y=>y.title===x.title).length>1?` <span class="muted">(made ${esc(new Date(x.created_at||Date.now()).toLocaleDateString("en-GB",{day:"numeric",month:"short"}))}${EX.items[x.id]?", "+exItems(x).length+" questions":""})</span>`:""}</button>`).join("")}
     ${endExam(c)?"":`<button class="chip" data-qex="bank" aria-pressed="${!e}">Question bank (no exam)</button>`}</div>
     ${e?`<p style="margin:0 0 8px"><button class="ghost" id="q_marks">Children did it on paper? Type the marks in the mark sheet</button></p>`:""}
     ${xs.length?"":`<p class="muted" style="margin:0 0 8px">No approved exam for ${esc(c)} this term yet, so the whole question bank is used. Make one on the Exams page.</p>`}`:""}
@@ -1223,6 +1228,12 @@ function exQ(l,e,i){
     t:ad||i.touch||"",st:c?c.strand||"":cm.st||"",sub:c?c.code+" "+c.name:"",c:c?c.code:(cm.code||""),ref:"",adv:!!ad,
     src:(ad?"Adapted for Tier C · ":"")+esc(KIND[e.kind]+": "+e.title)};
 }
+function profExamState(l,e){
+  if(!e||e.kind==="end"){const a=[0,1,2,3,4];return a.every(k=>mineSaved(l,k))?"done":a.some(k=>mineSaved(l,k))?"some":"none"}
+  if(!EX.items[e.id])return GAVE["exi"+e.id]?"none":"loading";
+  const s0={ex:{id:e.id,kind:e.kind,title:e.title,its:exItems(e)}},ar=sAreas(s0),d=ar.filter(a=>sDone(l,s0,a)).length;
+  return ar.length&&d===ar.length?"done":d?"some":"none";
+}
 const sQs=(l,s,A)=>{if(!s.ex)return QA(l.cls,A);const g=s.ex.its.filter(i=>i.area===A);
   return g.length?g.map(i=>exQ(l,s.ex,i)):s.ex.kind==="end"?QA(l.cls,A).map(q=>({...q,fb:true})):[]};
 const sAreas=s=>exAreas(s.ex,s.ex&&s.ex.its);
@@ -1242,7 +1253,7 @@ async function begin(id,exId){
     }
   }catch(e){return fail(e)}
   const s0={ex},a=sAreas(s0).find(i=>!sDone(l,s0,i)),m=()=>[[],[],[],[],[]];
-  if(a===undefined){S.sel=id;S.view="profile";render();return}
+  if(a===undefined){S.sel=id;S.view="profile";S.err="";render();return}
   S.sess={id,ex,area:a,qi:0,ad:m(),g:m(),n:m(),sc:m(),v:m(),present:false,finished:false,msg:""};S.view="assess";S.err="";render();
 }
 
