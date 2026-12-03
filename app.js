@@ -1193,7 +1193,7 @@ function queueView(){
   <div class="tools">${visCls().map(x=>`<button class="chip" data-c="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
   ${!chk&&EXAM_OK?`<div class="tools"><span class="muted">Exam</span>${xs.map(x=>`<button class="chip" data-qex="${x.id}" aria-pressed="${!!e&&e.id===x.id}">${esc(KIND[x.kind])}: ${esc(x.title)}${xs.filter(y=>y.title===x.title).length>1?` <span class="muted">(made ${esc(new Date(x.created_at||Date.now()).toLocaleDateString("en-GB",{day:"numeric",month:"short"}))}${EX.items[x.id]?", "+exItems(x).length+" questions":""})</span>`:""}</button>`).join("")}
     ${endExam(c)?"":`<button class="chip" data-qex="bank" aria-pressed="${!e}">Question bank (no exam)</button>`}</div>
-    ${e?`<p style="margin:0 0 8px"><button class="ghost" id="q_marks">Children did it on paper? Type the marks in the mark sheet</button></p>`:""}
+    ${e?`<p style="margin:0 0 8px"><button class="ghost" id="q_marks">Children did it on paper? Type the marks in the mark sheet</button> <button class="ghost" id="q_results">See results</button></p>`:""}
     ${xs.length?"":`<p class="muted" style="margin:0 0 8px">No approved exam for ${esc(c)} this term yet, so the whole question bank is used. Make one on the Exams page.</p>`}`:""}
   <div class="grid">${L.filter(l=>l.cls===c).map(l=>`<button class="card" data-i="${l.id}">${av(l,56)}<div style="flex:1"><b>${esc(l.name)}</b>${card(l)}</div></button>`).join("")||'<p class="muted">No learners in this class yet.</p>'}</div>`;
 }
@@ -1271,7 +1271,7 @@ function assessView(){
     return g.length?`<div class="note ${n===g.length?"good":"tip"}" role="note"><b>${esc(fn)} is in Tier C.</b> ${n?`${n} of ${g.length} question${g.length===1?" has":"s have"} an adapted version, shown here instead of the normal question.`:"No question in this area has an adapted version yet, so the normal questions show."} Adapt further if needed and choose a support level.</div>`:""})():"";
   if(s.finished)return `<div class="panel"><div class="who"><div style="display:flex;gap:12px;align-items:center">${av(l,56)}<h2>${esc(l.name)} is done</h2></div></div>
    <p>${mid?`All ${areas.length} area${areas.length===1?"":"s"} of “${esc(ex.title)}” ${areas.length===1?"is":"are"} saved for ${esc(fn)}.`:`All five areas are saved for ${esc(fn)} for ${CUR}.`}</p>
-   <button class="primary" id="toprof">Open profile</button> ${nextL?`<button class="ghost" id="nextl">Call next: ${esc(nextL.name)}</button>`:""} <button class="ghost" id="toq">Back to class list</button></div>`;
+   <button class="primary" id="toprof">Open profile</button> ${ex?`<button class="ghost" id="tores">See results for “${esc(ex.title)}”</button>`:""} ${nextL?`<button class="ghost" id="nextl">Call next: ${esc(nextL.name)}</button>`:""} <button class="ghost" id="toq">Back to class list</button></div>`;
   if(!qs.length)return head+tabs+accBanner(l)+fbNote+indivBanner(l,A)+(isSpecial(l)?xqPanel(l,A,s):"")+`<div class="panel"><p class="muted" style="margin:0">There are no approved questions for ${AR(l.cls)[A].full} in ${l.cls} yet${ex?`, and “${esc(ex.title)}” has none for this area`:""}. Add some in the Question bank${ex?" or the exam":""}, or pick another area.</p></div>`+(isSpecial(l)?"":xqPanel(l,A,s));
   const q=qs[s.qi],g=s.g[A],au=((s.au=s.au||{})[A]=s.au[A]||{}),v=s.v[A][s.qi]||"A",txt=askText(l,q,v),saved=sDone(l,s,A),n=qs.length;
   if(!saved)preNA(l,qs,g,au);
@@ -1327,6 +1327,7 @@ function bindAssess(){
     const typed=s.g.some(a=>a.some(v=>v!==undefined&&v!==null&&v!==""));
     if(typed&&!confirm("The scores you have picked here are not saved yet and will be dropped. Switch to the exam?"))return;
     (S.qex=S.qex||{})[l.cls]=b.dataset.useex;begin(l.id,b.dataset.useex)});
+  on("tores",()=>{const id=s.ex&&s.ex.id;S.sess=null;if(id)openExamResults(id)});
   on("toprof",()=>{S.sel=l.id;S.view="profile";S.sess=null;render()});
   on("goplan",()=>{S.sel=l.id;S.view="profile";S.sess=null;render()});
   on("nextl",()=>{const ex=s.ex,mid=ex&&ex.kind!=="end",n=L.find(x=>x.cls===l.cls&&x.id!==l.id&&!(mid?exAreas(ex,ex.its).every(a=>exAreaDone(x,{id:ex.id},a)):done(x)));if(n)begin(n.id,ex?ex.id:null)});
@@ -1788,6 +1789,10 @@ const tierC=c=>L.filter(l=>l.cls===c&&l.tier&&l.tier.confirmed==="C");
 const exUsed=e=>!!(EXR[e.id]&&EXR[e.id].length);
 const canEditExam=e=>!!e&&!exUsed(e)&&(isAdmin()||(e.created_by===ME.id&&(e.status==="draft"||e.status==="submitted")));
 // results: each child's average per area (0 to 5, leaving out NA and DA), teacher scores; the director's are shown when there are no teacher scores
+// open an exam's page with its Results unfolded, and scroll to them
+function openExamResults(id){
+  EX.open=id;EX.mode="edit";delete EX.items[id];delete EXR[id];EX.resOpen=id;EX.resScroll=true;EX.msg="";EX.err="";S.view="exams";S.err="";render();
+}
 function exResults(e){
   const rows=EXR[e.id];if(!rows)return `<p class="muted">Loading the results…</p>`;
   const its=EX.items[e.id]||[],as=exAreas(e,its),A=AR(e.cls),kids=L.filter(l=>l.cls===e.cls);
@@ -1907,7 +1912,7 @@ function examEditView(){
    ${e.kind==="end"?`<p class="muted" style="margin:6px 0 0">End-of-term: the scores from this exam go on the report card.</p>`:`<p class="muted" style="margin:6px 0 0">${esc(KIND[e.kind])}: the scores show in the results below, not on the report card.</p>`}
    ${e.status==="approved"&&e.term_id===CURID?`<p style="margin:8px 0 0"><button class="primary" id="ex_assess">Assess ${esc(e.cls)} with this exam</button> <button class="primary" id="ex_marks">Mark sheet (type marks from paper)</button></p>`:""}
    ${exUsed(e)?`<div class="note tip">Children have been assessed on this exam, so its questions are locked: every child answers the same exam. To change it, make a copy.</div>`:""}
-   ${e.status==="approved"||e.status==="archived"?`<details class="panel" style="margin:12px 0 0" ${exUsed(e)?"open":""}><summary><b>Results</b></summary>${exResults(e)}</details>`:""}
+   ${e.status==="approved"||e.status==="archived"?`<details class="panel" id="ex_results" style="margin:12px 0 0" ${exUsed(e)||EX.resOpen===e.id?"open":""}><summary><b>Results</b></summary>${exResults(e)}</details>`:""}
    ${(()=>{const tc=tierC(e.cls),ad=its.filter(i=>String(i.adapted||"").trim()).length;
      if(!ADAPT_OK)return tc.length?`<div class="note watch">${tc.length} child${tc.length===1?"":"ren"} in ${esc(e.cls)} ${tc.length===1?"is":"are"} in Tier C. To give them an adapted version of each question, run <b>SQL/Migration 15 exam bank</b> again in Supabase.</div>`:"";
      return tc.length?`<div class="note ${ad<its.length?"tip":"good"}"><b>${tc.length} child${tc.length===1?"":"ren"} in Tier C</b> (${tc.map(l=>esc(l.name.split(" ")[0])).join(", ")}). Adapted versions written: <b>${ad} of ${its.length}</b>. Open “Adapted version for Tier C children” under a question to write one. When a Tier C child is assessed, the adapted version is shown; where there is none, the normal question is shown.</div>`:""})()}
@@ -2117,6 +2122,7 @@ function bindExams(){
   if(EX.mode==="new"&&!CIDONE&&!S.ciTried2){S.ciTried2=true;ensureCurr().then(()=>{if(S.view==="exams")rr()})}
   if(EX.mode==="edit"&&EX.open&&!EX.items[EX.open]&&!S.exiLoading&&!GAVE["exi"+EX.open]){S.exiLoading=true;
     Promise.all([loadExamItems(EX.open),CIDONE?0:ensureCurr(),loadExamResults(EX.open)]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["exi"+EX.open]=1;fail(er)});return}
+  if(EX.mode==="edit"&&EX.resScroll&&EX.items[EX.open]){const r=$("ex_results");if(r){EX.resScroll=false;r.scrollIntoView({block:"start"})}}
   if(EX.mode==="marks"&&EX.open){
     if((!EX.items[EX.open]||!EXR[EX.open])&&!S.exiLoading&&!GAVE["mk"+EX.open]){S.exiLoading=true;const id=EX.open;
       Promise.all([EX.items[id]?0:loadExamItems(id),EXR[id]?0:loadExamResults(id),CIDONE?0:ensureCurr()]).then(()=>{S.exiLoading=false;render()}).catch(er=>{S.exiLoading=false;GAVE["mk"+id]=1;fail(er)});return}
@@ -3254,6 +3260,7 @@ function render(){
   if(S.view==="list"){fillGrid();$("q").oninput=e=>{S.q=e.target.value;fillGrid()};m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.lcls=b.dataset.c;render()});const lp=$("lsp");if(lp)lp.onclick=()=>{S.lsp=!S.lsp;render()};m.querySelectorAll(".chip[data-tier]").forEach(b=>b.onclick=()=>{S.ltier=S.ltier===b.dataset.tier?"":b.dataset.tier;render()});const mr=$("m_run");if(mr)mr.onclick=()=>runMonthly(false)}
   if(S.view==="queue"){m.querySelectorAll(".chip[data-c]").forEach(b=>b.onclick=()=>{S.cls=b.dataset.c;render()});m.querySelectorAll(".chip[data-qm]").forEach(b=>b.onclick=()=>{S.qmode=b.dataset.qm;render()});m.querySelectorAll(".chip[data-qex]").forEach(b=>b.onclick=()=>{S.qex=S.qex||{};S.qex[pickCls(S.cls)]=b.dataset.qex;render()});
     const qe=S.qmode==="check"&&CHK_OK?null:qExam(pickCls(S.cls));
+    const qr=$("q_results");if(qr&&qe)qr.onclick=()=>openExamResults(qe.id);
     const qm=$("q_marks");if(qm&&qe)qm.onclick=()=>{EX.open=qe.id;EX.mode="marks";EX.msg="";EX.err="";EX.mk=null;S.view="exams";S.err="";render()};
     m.querySelectorAll(".card").forEach(b=>b.onclick=()=>S.qmode==="check"&&CHK_OK?beginCheck(b.dataset.i):begin(b.dataset.i,qe?qe.id:null));
     if(qe&&qe.kind!=="end"&&(!EX.items[qe.id]||!EXR[qe.id])&&!S.qxLoading&&!GAVE["qx"+qe.id]){S.qxLoading=true;
