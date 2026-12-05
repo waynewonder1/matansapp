@@ -23,6 +23,9 @@
   },
   "api/ai-exam.js": {
    "maxDuration": 60
+  },
+  "api/ai-marks.js": {
+   "maxDuration": 60
   }
  },
  "headers": [

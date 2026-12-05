@@ -404,6 +404,19 @@
       T.ai_insights.push({ id: newId(), learner_id: lid, term_id: CUR.id, content, model: "demo", generated_at: iso(new Date()), reviewed_by: null });
       return reply(200, content);
     },
+    async "ai-marks"(b) {
+      // canned photo reader: pretends the photo shows the first subject's page, with made-up marks (no photo is sent anywhere)
+      const sh = (b.sheets || [])[0];
+      if (!sh) return reply(400, { error: "This exam has no questions to read." });
+      const n = (b.learner_ids || []).length, rows = [];
+      for (let r = 1; r <= n; r++) {
+        const marks = sh.columns.map(() => String(2 + Math.floor(rnd() * 4))), unsure = [];
+        if (r % 4 === 0) unsure.push(0);
+        if (r === 3) marks[marks.length - 1] = "";
+        rows.push({ row: r, marks, unsure });
+      }
+      return reply(200, { sheet_code: sh.code, rows, note: "Demo: these marks are made up, not read from your photo." });
+    },
     async "ai-exam"(b) {
       // canned exam helper: simple questions from the sub-strand names (nothing is sent anywhere)
       const pic = { Language: "🗣️", Maths: "🔢", Mathematical: "🔢", Environmental: "🌱", Creative: "🎨", Christian: "🙏", Personal: "🤝" };

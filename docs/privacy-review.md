@@ -53,6 +53,9 @@ Nothing is sent unless the guardian's **AI consent** is recorded for that child.
 | Report and check notes | Class, scores, curriculum topics | Any free text |
 | Question bank drafts | Curriculum outcome text only | Anything about a child |
 | Exam helper (Exams tab, added 30 Nov 2026) | Class, learning areas, curriculum sub-strands, the exam's own questions, the teacher's instructions | Anything about a child |
+| Photo marking (mark sheet, added 5 Dec 2026) | A photo of a printed **photo mark sheet**: row numbers (1, 2, 3...), question numbers, handwritten marks and a sheet code. The photo is shrunk in the browser, which also removes the phone's hidden details (place, device). | Names (the sheet prints numbers, not names; the number-to-name list is a separate page that is not photographed), learner ids (sent to our server only to check consent) |
+
+**Photo marking:** only children whose guardian gave AI consent are printed on the photo mark sheet; the others are listed to be typed by hand, and the server refuses a photo if any child on the sheet has no consent. Staff must not write names on the sheet. The AI's reading is a draft: boxes it was unsure of are highlighted and must be checked before anything is saved. **For the director to confirm (A3):** the consent wording covers the AI reading marks from a photo.
 
 Assessing a class from an exam (added 30 Nov 2026) sends nothing to the AI. The scores are ordinary assessment records, with the exam they belong to (`exam_id`, `exam_item_id`). The same access rules apply as for every other score. The adapted version for a Tier C child is chosen in the browser from the child's confirmed tier; the tier is not stored in the exam.
 

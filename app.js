@@ -2022,6 +2022,47 @@ function mkLoad(id){try{const all=JSON.parse(localStorage.getItem(MK_KEY)||"{}")
 function mkStore(id,d){try{const all=JSON.parse(localStorage.getItem(MK_KEY)||"{}"),k=ME.id+"|"+id;if(Object.keys(d).length)all[k]=d;else delete all[k];localStorage.setItem(MK_KEY,JSON.stringify(all))}catch(e){}}
 const mkVal=t=>{const v=String(t||"").trim().toUpperCase();return v===""?"":/^[0-5]$/.test(v)||v==="NA"||v==="DA"?v:null};
 const mkTierC=l=>ADAPT_OK&&l.tier&&l.tier.confirmed==="C";
+// Photo mark sheets: one page per learning area, row numbers instead of names, only children with the guardian's AI consent.
+const mkPhotoOK=()=>AI_OK;
+const mkPhotoKids=e=>L.filter(l=>l.cls===e.cls&&l.aic);
+function mkCode(s){let h=2166136261;for(let k=0;k<s.length;k++){h^=s.charCodeAt(k);h=Math.imul(h,16777619)>>>0}
+  const A="ACDEFHJKMNPRTUVWXY3479";let o="";for(let k=0;k<4;k++){o+=A[h%A.length];h=Math.floor(h/A.length)}return o}
+function mkSheets(e){const its=exItems(e),kids=mkPhotoKids(e),qn=i=>its.indexOf(i)+1;
+  return [...new Set(its.map(i=>i.area))].sort((a,b)=>a-b).map(a=>{const g=its.filter(i=>i.area===a);
+    return {area:a,items:g,columns:g.map(i=>"Q"+qn(i)),code:mkCode(e.id+"|"+a+"|"+kids.map(l=>l.id).join(",")+"|"+g.map(i=>i.id).join(","))}})}
+async function mkShrink(file){
+  let src;try{src=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(x){
+    src=await new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=()=>no(new Error("This file is not a photo the app can open."));im.src=URL.createObjectURL(file)})}
+  const w=src.width,h=src.height,k=Math.min(1,2000/Math.max(w,h)),cv=document.createElement("canvas");cv.width=Math.round(w*k);cv.height=Math.round(h*k);
+  cv.getContext("2d").drawImage(src,0,0,cv.width,cv.height);   // redrawing also drops the photo's hidden details (place, phone)
+  return cv.toDataURL("image/jpeg",0.85).split(",")[1];
+}
+async function mkPhoto(e,file){
+  const kids=mkPhotoKids(e),sheets=mkSheets(e);
+  if(!kids.length)throw new Error(`No child in ${e.cls} has the guardian's AI consent recorded, so photos cannot be read. Type the marks instead.`);
+  EX.mkBusy="Getting the photo ready…";rr();
+  const image=await mkShrink(file);EX.mkPhoto=URL.createObjectURL(file);
+  EX.mkBusy="The AI is reading the marks… (about 10 to 30 seconds)";rr();
+  const {data}=await sb.auth.getSession();
+  const r=await fetch((CFG.API_URL||"")+"/api/ai-marks",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+(data&&data.session?data.session.access_token:"")},
+    body:JSON.stringify({image,learner_ids:kids.map(l=>l.id),sheets:sheets.map(x=>({code:x.code,area:AR(e.cls)[x.area].n,columns:x.columns}))})});
+  let j={};try{j=await r.json()}catch(x){}
+  if(!r.ok)throw new Error(j.error||"The photo reader did not answer ("+r.status+"). Check that api/ai-marks.js is deployed on Vercel.");
+  const sh=sheets.find(x=>x.code===j.sheet_code);
+  if(!sh)throw new Error(j.sheet_code?`This photo’s sheet code (${j.sheet_code}) does not match this exam’s photo mark sheet. The class or the exam may have changed since it was printed: print the photo mark sheet again.`:"The AI could not find the sheet code on the photo. Take the photo again, flat and in good light, with the whole sheet showing.");
+  const its=exItems(e),d=EX.mk,u=EX.mkU;let filled=0,unsure=0,kept=0,skipped=0;
+  (j.rows||[]).forEach(row=>{const l=kids[row.row-1];if(!l)return;const sv=mkSaved(e,its,l);
+    sh.items.forEach((i,c)=>{if(sv.done.has(i.area)){skipped++;return}
+      const k=l.id+"|"+i.id,v=row.marks[c]||"",was=mkVal(d.v[k]);
+      if(was&&was!==v){u[k]="u";kept++;return}            // typed by the teacher already and different: keep theirs, ask to check
+      if(!v){if(row.unsure.includes(c)){u[k]="u";unsure++}return}
+      d.v[k]=v;filled++;if(row.unsure.includes(c)){u[k]="u";unsure++}else u[k]="ai"})});
+  mkStore(e.id,d.v);mkStore(e.id+":u",u);
+  EX.msg=`${AR(e.cls)[sh.area].full}, sheet ${sh.code}: the AI filled ${filled} box${filled===1?"":"es"} from the photo.`+
+    (unsure+kept?` ${unsure+kept} yellow box${unsure+kept===1?" needs":"es need"} checking against the paper: click it and press Enter if it is right, or type the right mark.`:" Check them against the paper, then press Save marks.")+
+    (skipped?" Areas already saved were left as they are.":"")+(j.note?" Note from the AI: "+j.note:"");
+}
+
 // my saved mark for each question, and which areas are already done (also by the question bank, for End-of-term)
 function mkSaved(e,its,l){
   const rows=(EXR[e.id]||[]).filter(r=>r.learner_id===l.id&&r.rater_role===myRole()&&exLive(EXR[e.id],r)),by={},done=new Set();
@@ -2033,6 +2074,7 @@ function markView(){
   const e=EX.list.find(x=>x.id===EX.open);if(!e)return `<p class="muted">This exam was not found.</p>`;
   const its=exItems(e);if(!EX.items[e.id]||!EXR[e.id])return `<p class="muted">Loading the mark sheet…</p>`;
   const A=AR(e.cls),kids=L.filter(l=>l.cls===e.cls),d=EX.mk=EX.mk&&EX.mk.id===e.id?EX.mk:{id:e.id,v:mkLoad(e.id)};
+  if(!EX.mkU||EX.mkUid!==e.id){EX.mkU=mkLoad(e.id+":u");EX.mkUid=e.id}const U=EX.mkU;
   const areas=[...new Set(its.map(i=>i.area))].sort((a,b)=>a-b),cols=areas.flatMap(a=>its.filter(i=>i.area===a));
   const qn=i=>its.indexOf(i)+1,who=ME.role==="head"?"the director":"the teacher";
   const head1=areas.map(a=>`<th colspan="${its.filter(i=>i.area===a).length}" class="mk-a">${esc(A[a].n)}</th>`).join("");
@@ -2041,15 +2083,23 @@ function markView(){
     return `<tr><th scope="row" class="mk-n">${esc(l.name)}${mkTierC(l)?' <span class="tag">Tier C</span>':""}</th>${cols.map((i,c)=>{
       if(sv.done.has(i.area)){const v=sv.by[i.id];return `<td class="mk-done" title="Saved">${v!==undefined?esc(v):"✓"}</td>`}
       const k=l.id+"|"+i.id,v=d.v[k]||"",bad=mkVal(v)===null;
-      return `<td><input type="text" class="mk-in${bad?" bad":""}" data-mk="${k}" data-r="${r}" data-c="${c}" value="${esc(v)}" maxlength="2" autocomplete="off" aria-label="${esc(l.name)}, question ${qn(i)}"></td>`}).join("")}</tr>`}).join("");
+      return `<td><input type="text" class="mk-in${bad?" bad":""}${U[k]==="u"?" mk-u":U[k]==="ai"?" mk-ai":""}" data-mk="${k}" data-r="${r}" data-c="${c}" value="${esc(v)}" maxlength="2" autocomplete="off" aria-label="${esc(l.name)}, question ${qn(i)}"></td>`}).join("")}</tr>`}).join("");
   const typed=Object.values(d.v).filter(x=>String(x).trim()).length;
   const leftOut=e.kind==="end"?[0,1,2,3,4].filter(a=>!areas.includes(a)):[];
   return `<div class="panel"><p style="margin:0"><button class="ghost" id="mk_back">Back to the exam</button></p>
    <h2 style="margin:10px 0 2px">Mark sheet: ${esc(e.title)}</h2>
-   <p class="muted" style="margin:0 0 8px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${its.length} question${its.length===1?"":"s"}. Type each child’s mark from the paper: <b>0 to 5</b>, or <b>NA</b> (not asked) or <b>DA</b>. Press Enter to go down to the next child. The marks are saved as ${who}’s.</p>
+   <p class="muted" style="margin:0 0 8px">${esc(e.cls)} · ${esc(KIND[e.kind])} · ${its.length} question${its.length===1?"":"s"}. Type each child’s mark from the paper: <b>0 to 5</b>, or <b>N</b> for NA (not asked) or <b>D</b> for DA. The box moves on by itself to the next question; Enter goes down to the next child. The marks are saved as ${who}’s.</p>
    <div class="note tip" style="margin:0 0 8px">An area is saved for a child when all its boxes are filled. Grey boxes are already saved and cannot be changed here: to correct one, use “Correct mine” on the child’s profile.${kids.some(mkTierC)?" Children marked Tier C did the adapted version of each question.":""}</div>
    ${leftOut.length?`<div class="note watch" style="margin:0 0 8px">This exam has no questions for ${leftOut.map(a=>esc(A[a].full)).join(", ")}. Assess ${leftOut.length===1?"that area":"those areas"} on the Assessment tab (the question bank is used), so the report card is complete.</div>`:""}
-   <div class="tools"><button class="primary" id="mk_save" ${typed?"":"disabled"}>Save marks</button> <button class="ghost" id="mk_print">Print a blank mark sheet</button> ${typed?`<button class="ghost" id="mk_clear">Clear what is not saved (${typed})</button>`:""}</div>
+   ${mkPhotoOK()?(()=>{const pk=mkPhotoKids(e),no=kids.filter(l=>!l.aic);
+     return `<div class="note tip mk-photo" style="margin:0 0 8px"><b>Fill from a photo (AI).</b> 1. Print the <b>photo mark sheet</b>: one page per subject, with numbers instead of names. 2. Write the marks on it. 3. Take a photo of each page here. The AI fills the boxes; you check them, then save.
+      <p class="tools" style="margin:8px 0 0"><label class="primary btnlike${pk.length&&!EX.mkBusy?"":" disabled"}" for="mk_cam">📷 Take or choose a photo</label><input type="file" id="mk_cam" accept="image/*" capture="environment" hidden ${pk.length&&!EX.mkBusy?"":"disabled"}>
+       <button class="ghost" id="mk_pprint" ${pk.length?"":"disabled"}>Print the photo mark sheet</button></p>
+      ${EX.mkBusy?`<p class="toast" role="status">${esc(EX.mkBusy)}</p>`:""}
+      ${EX.mkPhoto?`<p style="margin:8px 0 0"><a href="${EX.mkPhoto}" target="_blank" rel="noopener"><img src="${EX.mkPhoto}" alt="The last photo" class="mk-thumb"></a> <span class="muted">Tap the photo to open it large and compare.</span></p>`:""}
+      ${no.length?`<p class="muted" style="margin:6px 0 0">${no.length} child${no.length===1?" has":"ren have"} no AI consent recorded, so ${no.length===1?"is":"are"} not on the photo sheet (${no.map(l=>esc(l.name.split(" ")[0])).join(", ")}): type ${no.length===1?"their":"their"} marks below.</p>`:""}</div>`})():""}
+   <div class="tools"><button class="primary" id="mk_save" ${typed?"":"disabled"}>Save marks</button> <button class="ghost" id="mk_print">Print a blank mark sheet (with names)</button> ${typed?`<button class="ghost" id="mk_clear">Clear what is not saved (${typed})</button>`:""}</div>
+   ${Object.values(U).some(x=>x==="u")?`<p class="muted" style="margin:0 0 6px"><span class="mk-key mk-u">yellow</span> = check against the paper (click it, press Enter if right) · <span class="mk-key mk-ai">blue</span> = filled from the photo</p>`:Object.keys(U).length?`<p class="muted" style="margin:0 0 6px"><span class="mk-key mk-ai">blue</span> = filled from the photo: check against the paper before saving</p>`:""}
    ${EX.msg?`<div class="note good" role="status">${esc(EX.msg)}</div>`:""}${EX.err?`<div class="note watch" role="alert">${esc(EX.err)}</div>`:""}
    <div class="scroll mk-wrap"><table class="mk"><thead><tr><th rowspan="2" class="mk-n">Learner</th>${head1}</tr><tr>${head2}</tr></thead><tbody>${body||`<tr><td>No learners in ${esc(e.cls)}.</td></tr>`}</tbody></table></div>
    <details style="margin-top:10px"><summary><b>The questions</b></summary>${cols.map(i=>{const c=ciById(i.curriculum_item_id);return `<p style="margin:6px 0"><b>Q${qn(i)}</b> <span class="muted">${esc(A[i.area].n)}${c?" · "+esc(c.code+" "+c.name):""}</span><br>${esc(i.prompt||"")}${i.look_for?` <span class="muted">· Look for: ${esc(i.look_for)}</span>`:""}${i.adapted?`<br><span class="tag">Tier C</span> ${esc(i.adapted)}`:""}</p>`}).join("")}</details></div>`;
@@ -2057,6 +2107,8 @@ function markView(){
 async function mkSave(e){
   const its=exItems(e),d=EX.mk,kids=L.filter(l=>l.cls===e.cls),at=new Date().toISOString(),areas=[...new Set(its.map(i=>i.area))];
   const problems=[];let nKids=0,nAreas=0,waiting=0;
+  const U=EX.mkU||{},open=Object.keys(U).filter(k=>U[k]==="u");
+  if(open.length){EX.err=`${open.length} yellow box${open.length===1?" still needs":"es still need"} checking against the paper first: click each one and press Enter if it is right, or type the right mark.`;return}
   for(const l of kids){
     const sv=mkSaved(e,its,l),rows=[];
     for(const a of areas){
@@ -2076,7 +2128,7 @@ async function mkSave(e){
     if(kept){waiting++;obOverlayScores(l)}else await loadScores(l.id);
     l.loaded=false;nKids++;
     (EXR[e.id]=EXR[e.id]||[]).push(...rows.map(r=>({id:r.id,learner_id:r.learner_id,exam_item_id:r.exam_item_id,competency_id:r.competency_id,score:r.score,rater_role:r.rater_role,rater_id:r.rater_id,revision_of:null})));
-    rows.forEach(r=>{delete d.v[r.learner_id+"|"+r.exam_item_id]});mkStore(e.id,d.v);
+    rows.forEach(r=>{const k=r.learner_id+"|"+r.exam_item_id;delete d.v[k];delete U[k]});mkStore(e.id,d.v);mkStore(e.id+":u",U);
   }
   EX.msg=nKids?`Saved ${nAreas} area${nAreas===1?"":"s"} for ${nKids} child${nKids===1?"":"ren"}.${waiting?" No internet: they are kept on this phone and upload by themselves later.":""}`:"";
   EX.err=problems.length?`Not saved yet: ${problems.join("; ")}.`:nKids?"":"Nothing to save: fill every box of an area for a child first.";
@@ -2090,19 +2142,42 @@ function printMarkSheet(e){
    <p class="sheet-foot">Type the marks into Matan EDU: Exams, open the exam, Mark sheet.</p>`;
   printSheet("Mark sheet: "+e.title,body,true);
 }
+function printPhotoSheet(e){
+  const kids=mkPhotoKids(e),no=L.filter(l=>l.cls===e.cls&&!l.aic),A=AR(e.cls),sheets=mkSheets(e);
+  const page=x=>`<div class="ph-page"><div class="ph-top"><div><b>${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(A[x.area].full)}</b><br><span>Write 0 to 5, NA or DA in each box. Do not write names on this sheet.</span></div><div class="ph-code">Sheet code<br><b>${x.code}</b></div></div>
+    <table class="ph"><thead><tr><th>No.</th>${x.columns.map(q=>`<th>${q}</th>`).join("")}</tr></thead><tbody>${kids.map((l,r)=>`<tr><th>${r+1}</th>${x.columns.map(()=>"<td></td>").join("")}</tr>`).join("")}</tbody></table>
+    <p class="sheet-foot">Take a photo of this page in Matan EDU: Exams, open the exam, Mark sheet, Take or choose a photo. Flat, in good light, the whole page showing.</p></div>`;
+  const list=`<div class="ph-page"><h2 style="margin:0 0 6px">Class list for the photo mark sheets: ${esc(e.title)}</h2>
+    <p style="margin:0 0 8px"><b>Keep this page with the sheets. Do not photograph it.</b> The numbers on the sheets mean:</p>
+    <table><tbody>${kids.map((l,r)=>`<tr><td style="width:3em"><b>${r+1}</b></td><td>${esc(l.name)}${mkTierC(l)?" (Tier C: adapted questions)":""}</td></tr>`).join("")}</tbody></table>
+    ${no.length?`<p style="margin:10px 0 4px"><b>Not on the photo sheets</b> (no AI consent recorded): mark these children on the blank mark sheet with names and type their marks in.</p><p style="margin:0">${no.map(l=>esc(l.name)).join(", ")}</p>`:""}</div>`;
+  printSheet("Photo mark sheet: "+e.title,list+sheets.map(page).join(""),false);
+}
 function bindMarks(){
   const e=EX.list.find(x=>x.id===EX.open);if(!e)return;
   const on=(id,f)=>{const el=$(id);if(el)el.onclick=f};
   on("mk_back",()=>{EX.mode="edit";EX.msg="";EX.err="";render()});
   on("mk_print",()=>printMarkSheet(e));
-  on("mk_clear",()=>{if(!confirm("Clear every mark typed here that is not saved yet?"))return;EX.mk.v={};mkStore(e.id,{});EX.msg="";EX.err="";rr()});
+  on("mk_pprint",()=>printPhotoSheet(e));
+  const cam=$("mk_cam");if(cam)cam.onchange=async()=>{const f=cam.files&&cam.files[0];cam.value="";if(!f||EX.mkBusy)return;EX.msg="";EX.err="";
+    try{await mkPhoto(e,f)}catch(er){EX.err=(er&&er.message)||String(er)}finally{EX.mkBusy="";rr()}};
+  on("mk_clear",()=>{if(!confirm("Clear every mark typed here that is not saved yet?"))return;EX.mk.v={};EX.mkU={};mkStore(e.id,{});mkStore(e.id+":u",{});EX.msg="";EX.err="";rr()});
   on("mk_save",async()=>{if(S.saving)return;S.saving=true;EX.msg="";EX.err="";
     try{await mkSave(e)}catch(er){EX.err="The marks were not saved: "+((er&&er.message)||er)}finally{S.saving=false;rr()}});
   const ins=[...document.querySelectorAll("[data-mk]")];
   ins.forEach(x=>{
-    x.oninput=()=>{const v=x.value;if(String(v).trim())EX.mk.v[x.dataset.mk]=v;else delete EX.mk.v[x.dataset.mk];mkStore(e.id,EX.mk.v);
-      x.classList.toggle("bad",mkVal(v)===null);const sb2=$("mk_save");if(sb2)sb2.disabled=!Object.keys(EX.mk.v).length};
-    x.onkeydown=ev=>{if(ev.key!=="Enter"&&ev.key!=="ArrowDown"&&ev.key!=="ArrowUp")return;ev.preventDefault();
+    const ok=()=>{if(EX.mkU[x.dataset.mk]){EX.mkU[x.dataset.mk]="ai";mkStore(e.id+":u",EX.mkU);x.classList.remove("mk-u");x.classList.add("mk-ai")}};
+    const next=()=>{const i=ins.indexOf(x),nx=ins[i+1];EX.mkJump=Date.now();if(nx){nx.focus();nx.select()}};
+    x.oninput=()=>{let v=x.value.trim().toUpperCase();
+      if(v==="A"&&Date.now()-(EX.mkJump||0)<800){x.value="";return}   // the "A" of "NA"/"DA" typed in full after the jump
+      if(v==="N")v="NA";else if(v==="D")v="DA";else if(v.length===2&&/^[0-5]$/.test(v[1])&&v[0]!==v[1]&&/^[0-5]$/.test(v[0]))v=v[1];   // typed over a mark
+      if(x.value!==v&&(v==="NA"||v==="DA"||v.length===1))x.value=v;
+      if(v)EX.mk.v[x.dataset.mk]=v;else delete EX.mk.v[x.dataset.mk];mkStore(e.id,EX.mk.v);ok();
+      x.classList.toggle("bad",mkVal(v)===null);const sb2=$("mk_save");if(sb2)sb2.disabled=!Object.keys(EX.mk.v).length;
+      if(/^[0-5]$/.test(v)||v==="NA"||v==="DA")next()};   // type & jump
+    x.onfocus=()=>x.select();
+    x.onkeydown=ev=>{if(ev.key==="Enter"||ev.key==="Tab")ok();
+      if(ev.key!=="Enter"&&ev.key!=="ArrowDown"&&ev.key!=="ArrowUp")return;ev.preventDefault();
       const r=+x.dataset.r,c=x.dataset.c,up=ev.key==="ArrowUp",col=ins.filter(y=>y.dataset.c===c&&(up?+y.dataset.r<r:+y.dataset.r>r));
       const nx=(up?col[col.length-1]:col[0])||(ev.key==="Enter"?ins.find(y=>+y.dataset.c===+c+1):null);
       if(nx){nx.focus();nx.select()}};
