@@ -2109,6 +2109,68 @@ create policy add_records on public.assessment_records for insert to authenticat
 select policyname, with_check like '%matan_is_my_record%' as uses_function
 from pg_policies where tablename = 'assessment_records' and policyname = 'add_records';
 
+-- 11h. helper functions for signed-in staff only, and look-up indexes (from migration 17)
+-- Migration 17: tidy-up after the Supabase Security and Performance Advisors (5 Dec 2026).
+-- Run once in the Supabase SQL Editor. Safe to run again.
+--
+-- 1. Nobody who is not signed in needs the database's checked helper functions (is_staff, is_head, untick, clock ...).
+--    They are taken away from anonymous visitors. Signed-in staff keep them: the security rules use them, and each
+--    one checks who is calling. (The Advisor's "Signed-In Users Can Execute SECURITY DEFINER" warnings are expected.)
+-- 2. Look-up indexes are added for every link between tables that has none ("Unindexed foreign keys"), so lists and
+--    reports stay quick as records grow. This only adds indexes; no data or rule changes.
+
+-- 1. checked helper functions: signed-in staff only
+do $$
+declare f record;
+begin
+  for f in
+    select p.oid::regprocedure as sig
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prosecdef
+  loop
+    execute format('revoke execute on function %s from public, anon', f.sig);
+    execute format('grant execute on function %s to authenticated, service_role', f.sig);
+  end loop;
+end $$;
+
+-- 2. an index for every foreign key in public that has none
+do $$
+declare r record; idx text;
+begin
+  for r in
+    select c.conrelid::regclass as tbl, c.conname,
+           string_agg(quote_ident(a.attname), ', ' order by k.ord) as cols,
+           array_agg(a.attnum order by k.ord) as nums
+    from pg_constraint c
+    join pg_namespace n on n.oid = c.connamespace and n.nspname = 'public'
+    cross join lateral unnest(c.conkey) with ordinality as k(attnum, ord)
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum
+    where c.contype = 'f'
+    group by c.conrelid, c.conname
+  loop
+    -- skip when an existing index already starts with these columns
+    if not exists (
+      select 1 from pg_index i
+      where i.indrelid = r.tbl
+        and (string_to_array(i.indkey::text, ' ')::int2[])[1:array_length(r.nums, 1)] = r.nums::int2[]
+    ) then
+      idx := left(r.conname, 55) || '_idx';
+      execute format('create index if not exists %I on %s (%s)', idx, r.tbl, r.cols);
+    end if;
+  end loop;
+end $$;
+
+
+
+-- check: both numbers should be 0
+select
+  (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prosecdef and has_function_privilege('anon', p.oid, 'execute')) as anon_can_run_helpers,
+  (select count(*) from pg_constraint c join pg_namespace n on n.oid = c.connamespace and n.nspname = 'public'
+    where c.contype = 'f' and not exists (
+      select 1 from pg_index i where i.indrelid = c.conrelid
+        and (string_to_array(i.indkey::text, ' ')::int2[])[1:array_length(c.conkey, 1)] = c.conkey)) as links_without_index;
+
 -- 12. new ids carry on after the copied ones
 select setval('public.classes_id_seq', greatest(1, (select coalesce(max(id), 1) from public.classes)));
 select setval('public.learning_areas_id_seq', greatest(1, (select coalesce(max(id), 1) from public.learning_areas)));

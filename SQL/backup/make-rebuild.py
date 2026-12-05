@@ -63,6 +63,8 @@ m14p = os.path.join(root, "SQL", "Migration 14 untick curriculum")
 m14 = open(m14p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m14p) else ""
 m15p = os.path.join(root, "SQL", "Migration 15 exam bank")
 m15 = open(m15p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m15p) else ""
+m17p = os.path.join(root, "SQL", "Migration 17 security and speed tidy-up")
+m17 = open(m17p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m17p) else ""
 m16p = os.path.join(root, "SQL", "Migration 16 fix score saving loop")
 m16 = open(m16p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m16p) else ""
 
@@ -119,6 +121,7 @@ out = [
     *(["-- 11e. unticking the curriculum through one checked function (from migration 14)", m14, ""] if m14 else []),
     *(["-- 11f. the exam bank and class exams (from migration 15)", m15, ""] if m15 else []),
     *(["-- 11g. score saving without a rule loop (from migration 16)", m16, ""] if m16 else []),
+    *(["-- 11h. helper functions for signed-in staff only, and look-up indexes (from migration 17)", m17, ""] if m17 else []),
     "-- 12. new ids carry on after the copied ones",
     *[f"select setval('public.{s}', greatest(1, (select coalesce(max({c}), 1) from public.{t})));" for t, c, s in seqs],
     "",
