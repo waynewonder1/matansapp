@@ -2027,9 +2027,15 @@ const mkPhotoOK=()=>AI_OK;
 const mkPhotoKids=e=>L.filter(l=>l.cls===e.cls&&l.aic);
 function mkCode(s){let h=2166136261;for(let k=0;k<s.length;k++){h^=s.charCodeAt(k);h=Math.imul(h,16777619)>>>0}
   const A="ACDEFHJKMNPRTUVWXY3479";let o="";for(let k=0;k<4;k++){o+=A[h%A.length];h=Math.floor(h/A.length)}return o}
-function mkSheets(e){const its=exItems(e),kids=mkPhotoKids(e),qn=i=>its.indexOf(i)+1;
-  return [...new Set(its.map(i=>i.area))].sort((a,b)=>a-b).map(a=>{const g=its.filter(i=>i.area===a);
-    return {area:a,items:g,columns:g.map(i=>"Q"+qn(i)),code:mkCode(e.id+"|"+a+"|"+kids.map(l=>l.id).join(",")+"|"+g.map(i=>i.id).join(","))}})}
+// as many whole subjects per page as fit (up to 12 question columns), so a normal exam is one page
+const MK_COLS=12;
+function mkSheets(e){const its=exItems(e),kids=mkPhotoKids(e),qn=i=>its.indexOf(i)+1,pages=[];let cur=null;
+  [...new Set(its.map(i=>i.area))].sort((a,b)=>a-b).forEach(a=>{const g=its.filter(i=>i.area===a);
+    if(!cur||(cur.items.length&&cur.items.length+g.length>MK_COLS)){cur={areas:[],items:[]};pages.push(cur)}
+    cur.areas.push(a);cur.items.push(...g)});
+  return pages.map(p=>({...p,area:p.areas[0],columns:p.items.map(i=>"Q"+qn(i)),
+    code:mkCode(e.id+"|"+p.areas.join(",")+"|"+kids.map(l=>l.id).join(",")+"|"+p.items.map(i=>i.id).join(","))}))}
+const mkSubj=(e,x)=>x.areas.map(a=>AR(e.cls)[a].n).join(", ");
 async function mkShrink(file){
   let src;try{src=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(x){
     src=await new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=()=>no(new Error("This file is not a photo the app can open."));im.src=URL.createObjectURL(file)})}
@@ -2045,7 +2051,7 @@ async function mkPhoto(e,file){
   EX.mkBusy="The AI is reading the marks… (about 10 to 30 seconds)";rr();
   const {data}=await sb.auth.getSession();
   const r=await fetch((CFG.API_URL||"")+"/api/ai-marks",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+(data&&data.session?data.session.access_token:"")},
-    body:JSON.stringify({image,learner_ids:kids.map(l=>l.id),sheets:sheets.map(x=>({code:x.code,area:AR(e.cls)[x.area].n,columns:x.columns}))})});
+    body:JSON.stringify({image,learner_ids:kids.map(l=>l.id),sheets:sheets.map(x=>({code:x.code,area:mkSubj(e,x),columns:x.columns}))})});
   let j={};try{j=await r.json()}catch(x){}
   if(!r.ok)throw new Error(j.error||"The photo reader did not answer ("+r.status+"). Check that api/ai-marks.js is deployed on Vercel.");
   const sh=sheets.find(x=>x.code===j.sheet_code);
@@ -2058,7 +2064,7 @@ async function mkPhoto(e,file){
       if(!v){if(row.unsure.includes(c)){u[k]="u";unsure++}return}
       d.v[k]=v;filled++;if(row.unsure.includes(c)){u[k]="u";unsure++}else u[k]="ai"})});
   mkStore(e.id,d.v);mkStore(e.id+":u",u);
-  EX.msg=`${AR(e.cls)[sh.area].full}, sheet ${sh.code}: the AI filled ${filled} box${filled===1?"":"es"} from the photo.`+
+  EX.msg=`${mkSubj(e,sh)}, sheet ${sh.code}: the AI filled ${filled} box${filled===1?"":"es"} from the photo.`+
     (unsure+kept?` ${unsure+kept} yellow box${unsure+kept===1?" needs":"es need"} checking against the paper: click it and press Enter if it is right, or type the right mark.`:" Check them against the paper, then press Save marks.")+
     (skipped?" Areas already saved were left as they are.":"")+(j.note?" Note from the AI: "+j.note:"");
 }
@@ -2092,7 +2098,7 @@ function markView(){
    <div class="note tip" style="margin:0 0 8px">An area is saved for a child when all its boxes are filled. Grey boxes are already saved and cannot be changed here: to correct one, use “Correct mine” on the child’s profile.${kids.some(mkTierC)?" Children marked Tier C did the adapted version of each question.":""}</div>
    ${leftOut.length?`<div class="note watch" style="margin:0 0 8px">This exam has no questions for ${leftOut.map(a=>esc(A[a].full)).join(", ")}. Assess ${leftOut.length===1?"that area":"those areas"} on the Assessment tab (the question bank is used), so the report card is complete.</div>`:""}
    ${mkPhotoOK()?(()=>{const pk=mkPhotoKids(e),no=kids.filter(l=>!l.aic);
-     return `<div class="note tip mk-photo" style="margin:0 0 8px"><b>Fill from a photo (AI).</b> 1. Print the <b>photo mark sheet</b>: one page per subject, with numbers instead of names. 2. Write the marks on it. 3. Take a photo of each page here. The AI fills the boxes; you check them, then save.
+     return `<div class="note tip mk-photo" style="margin:0 0 8px"><b>Fill from a photo (AI).</b> 1. Print the <b>photo mark sheet</b>: the marks page has numbers instead of names, and a separate class list. 2. Write the marks on it. 3. Take a photo of the marks page here (a long exam has two). The AI fills the boxes; you check them, then save.
       <p class="tools" style="margin:8px 0 0"><label class="primary btnlike${pk.length&&!EX.mkBusy?"":" disabled"}" for="mk_cam">📷 Take or choose a photo</label><input type="file" id="mk_cam" accept="image/*" capture="environment" hidden ${pk.length&&!EX.mkBusy?"":"disabled"}>
        <button class="ghost" id="mk_pprint" ${pk.length?"":"disabled"}>Print the photo mark sheet</button></p>
       ${EX.mkBusy?`<p class="toast" role="status">${esc(EX.mkBusy)}</p>`:""}
@@ -2144,8 +2150,8 @@ function printMarkSheet(e){
 }
 function printPhotoSheet(e){
   const kids=mkPhotoKids(e),no=L.filter(l=>l.cls===e.cls&&!l.aic),A=AR(e.cls),sheets=mkSheets(e);
-  const page=x=>`<div class="ph-page"><div class="ph-top"><div><b>${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(A[x.area].full)}</b><br><span>Write 0 to 5, NA or DA in each box. Do not write names on this sheet.</span></div><div class="ph-code">Sheet code<br><b>${x.code}</b></div></div>
-    <table class="ph"><thead><tr><th>No.</th>${x.columns.map(q=>`<th>${q}</th>`).join("")}</tr></thead><tbody>${kids.map((l,r)=>`<tr><th>${r+1}</th>${x.columns.map(()=>"<td></td>").join("")}</tr>`).join("")}</tbody></table>
+  const page=x=>`<div class="ph-page"><div class="ph-top"><div><b>${esc(e.cls)} · ${esc(KIND[e.kind])} · ${esc(mkSubj(e,x))}</b><br><span>Write 0 to 5, NA or DA in each box. Do not write names on this sheet.</span></div><div class="ph-code">Sheet code<br><b>${x.code}</b></div></div>
+    <table class="ph"><thead><tr><th>No.</th>${x.items.map((i,c)=>`<th>${x.columns[c]}<br><small>${esc(A[i.area].n)}</small></th>`).join("")}</tr></thead><tbody>${kids.map((l,r)=>`<tr><th>${r+1}</th>${x.columns.map(()=>"<td></td>").join("")}</tr>`).join("")}</tbody></table>
     <p class="sheet-foot">Take a photo of this page in Matan EDU: Exams, open the exam, Mark sheet, Take or choose a photo. Flat, in good light, the whole page showing.</p></div>`;
   const list=`<div class="ph-page"><h2 style="margin:0 0 6px">Class list for the photo mark sheets: ${esc(e.title)}</h2>
     <p style="margin:0 0 8px"><b>Keep this page with the sheets. Do not photograph it.</b> The numbers on the sheets mean:</p>
