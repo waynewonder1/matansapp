@@ -224,7 +224,7 @@ function offlineUser(){
   try{const k=Object.keys(localStorage).find(k=>/^sb-.*-auth-token$/.test(k));const v=k&&JSON.parse(localStorage.getItem(k));return v&&v.user&&v.user.id?v.user:null}catch(e){return null}
 }
 function offlineForget(){
-  try{localStorage.removeItem("matan_cache_owner");localStorage.removeItem("matan_synced_at")}catch(e){}
+  try{localStorage.removeItem("matan_cache_owner");localStorage.removeItem("matan_synced_at");localStorage.removeItem("matan_marks_draft")}catch(e){}
   if(window.caches)caches.delete("matan-data").catch(()=>{});
 }
 function offlineOwner(id){

@@ -91,6 +91,19 @@ Assessing a class from an exam (added 30 Nov 2026) sends nothing to the AI. The 
   - The copy belongs to one staff member. It is deleted when they sign out, or when someone else signs in on that device.
   - Risk: a lost phone that is still signed in holds that teacher's class records. Phones should have a screen lock (add this to A10), and the director removes a lost phone's owner on the Staff page or changes their password.
 
+### Security review (5 Dec 2026)
+
+Checked: the server functions in `api/`, every database rule and checked function, how the app shows typed and AI-written text, the QR sign-in, sign-out, and the hosting settings.
+
+- **Sound:** every server function checks the login and that the person is staff; the AI functions also check guardian consent and remove names; only the director can add staff or reset passwords; the secret database key is only in Vercel; anonymous visitors get no data; every checked database function verifies who is calling; typed and AI-written text is made safe before it is shown; QR codes expire within minutes.
+- **Fixed:**
+    1. The rebuild file (`SQL/0-rebuild-from-empty.sql`) was missing migration 10, so a database rebuilt from it would have let every teacher read every class. Migration 10 is now included, before the later migrations that build on it.
+    2. Browser security headers added in `vercel.json`: the app cannot be shown inside another website, browsers do not guess file types, and only the camera (for the QR scanner) may be used.
+    3. Unsaved mark-sheet typing is deleted from the device at sign-out, with the rest of the offline copy.
+    4. A password reset only works on a login that is on the staff list.
+    5. (2 Dec) Migration 16 fixed a database rule that refused every new score.
+- **Still to do:** see A11 to A14 below.
+
 ## 7. Backups (this update)
 
 Supabase's **free plan keeps no backups** at all. Before this update, a damaged or deleted project would have lost every record.
@@ -114,6 +127,10 @@ Supabase's **free plan keeps no backups** at all. Before this update, a damaged 
 | A8 | **Backups:** download a locked backup at least monthly; test a restore once on a spare project. | Director | Medium |
 | A9 | **Own the accounts:** move Supabase (and ideally Vercel and the Gemini key) into accounts owned by the school, not by individuals (task 10). | Director / developer | Medium |
 | A10 | **Staff:** strong passwords, no shared logins, sign out on shared computers, a screen lock on any phone used for the app; remove staff who leave on the Staff page. | All staff | Ongoing |
+| A11 | **Two-step login (2FA)** on the Supabase, Vercel, GitHub and school email accounts: whoever gets into these gets everything. | Director / developer | High |
+| A12 | **Supabase settings:** run Advisors, Security Advisor and fix what it flags; under Authentication, turn off "Allow new users to sign up" (staff are added from the Staff page, which still works). | Developer | High |
+| A13 | **AI spending limit** on the Gemini or OpenAI account, so misuse of a staff login cannot run up the bill. A per-person daily limit in the app can follow after launch. | Director / developer | Medium |
+| A14 | **After launch:** serve the Supabase and QR libraries from the app itself (or with integrity checks) instead of outside sites. | Developer | Low |
 
 ## 9. Questions for the advisor
 

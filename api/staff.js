@@ -71,6 +71,9 @@ module.exports = async function handler(req, res) {
     if (body.action === "reset_password") {
       const id = String(body.staff_id || "");
       if (!/^[0-9a-fA-F-]{36}$/.test(id)) return send(400, { error: "Missing staff member." });
+      // only a login that belongs to someone on the staff list
+      const who = await call("/rest/v1/staff?select=id&id=eq." + encodeURIComponent(id), { key: anon, token });
+      if (!who.ok || !who.json || !who.json.length) return send(404, { error: "That staff member was not found." });
       // the director's own choice (at least 8 characters), or a new random one
       const chosen = clip(body.password, 72);
       if (chosen && chosen.length < 8) return send(400, { error: "The password must be at least 8 characters." });

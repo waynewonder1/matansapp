@@ -48,6 +48,9 @@ m8 = open(os.path.join(root, "SQL", "Migration 8 checks curriculum reports"), en
 cur = m8[m8.index("insert into curriculum_items"):].strip().rstrip(";") + "\non conflict do nothing;"
 
 # The PDF bucket and each sub-strand's page number come from migration 11 (safe to run again, so it is copied in whole).
+# Each teacher sees only their own class (migration 10). It is live, but it was run after the last export, so it is added here.
+m10p = os.path.join(root, "SQL", "Migration 10 teacher class rules")
+m10 = open(m10p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m10p) else ""
 m11p = os.path.join(root, "SQL", "Migration 11 curriculum PDFs")
 m11 = open(m11p, encoding="utf-8").read().replace("notify pgrst, 'reload schema';", "").strip() if os.path.exists(m11p) else ""
 # Data protection (migration 12) is also safe to run again, so it is copied in whole too.
@@ -109,6 +112,7 @@ out = [
     "-- 11. the curriculum (from migration 8)",
     cur,
     "",
+    *(["-- 11a. each class teacher sees and changes only their own class (from migration 10)", m10, ""] if m10 else []),
     *(["-- 11b. curriculum design PDFs and page numbers (from migration 11). Upload PG.pdf, PP1.pdf and PP2.pdf to the curriculum bucket afterwards.", m11, ""] if m11 else []),
     *(["-- 11c. data protection: date left, settings, erasure log and the delete function (from migration 12)", m12, ""] if m12 else []),
     *(["-- 11d. only the director or senior teacher unticks the curriculum; staff QR sign-in and sign-out (from migration 13)", m13, ""] if m13 else []),
