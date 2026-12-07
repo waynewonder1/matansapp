@@ -26,6 +26,9 @@
   },
   "api/ai-marks.js": {
    "maxDuration": 60
+  },
+  "api/keepalive.js": {
+   "maxDuration": 10
   }
  },
  "headers": [
@@ -53,6 +56,12 @@
      "value": "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
     }
    ]
+  }
+ ],
+ "crons": [
+  {
+   "path": "/api/keepalive",
+   "schedule": "0 4 * * *"
   }
  ]
 }

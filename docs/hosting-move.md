@@ -10,10 +10,19 @@ Do the moves in the evening or at the weekend, when nobody is using the app.
 
 ## Part 0. Decisions for the director (before anything else)
 
+**Decided 7 Dec 2026: the school stays on the FREE plans** (the director did not approve Supabase Pro, about KES 3,250 a
+month, or Vercel Pro, about KES 2,600 a month). What that means and how the app makes up for it:
+
+| Free-plan limit | What the app does about it |
+|---|---|
+| Supabase keeps **no backups** | The director downloads a locked backup **every week** (Staff page > Data backup). The Overview reminds the director when the last one, made on any computer, is 7 days old. |
+| Supabase **pauses the database after 7 days without use** (school holidays) | Vercel calls `api/keepalive.js` once a day, so the database is never idle. If it is ever paused anyway: Supabase dashboard > the project > **Restore project**. |
+| Vercel's free plan is meant for personal, non-commercial use | Accepted risk for now. If Vercel ever asks, move to Pro or to another host. |
+
+Other decisions:
+
 | Decision | Why it matters | Cost (about) |
 |---|---|---|
-| **Supabase Pro plan** | The free plan keeps **no backups** and **pauses the database after 7 days without use** (school holidays!). Pro keeps daily backups and never pauses. | US$25 a month, about KES 3,250 |
-| **Vercel plan** | Vercel's free (Hobby) plan is meant for personal, non-commercial use. A private school's working app is safer on Pro. | US$20 a month, about KES 2,600 |
 | **AI provider** | Gemini (as now) or ChatGPT (only after the director decides; nothing is built for it yet). | Pay per use, with a monthly cap |
 | **Who holds the passwords** | The director owns every account. The developer is added as a helper, and can be removed at any time. | - |
 
@@ -38,7 +47,7 @@ same data, same staff logins. So the app does not even notice.
 2. In that organisation: Settings > Members > **Invite** the developer's email as **Owner**.
 3. The developer accepts the invite, then opens the project **Matan App Dash** (zsvbrihymyizmoficzwb):
    Project Settings > General > **Transfer project** > choose "Matan Premier Kindergarten".
-4. In the school's organisation: Billing > choose the **Pro** plan and add the school's card (Part 0 decision).
+4. Stay on the **Free** plan (Part 0). Nothing to pay.
 5. Turn on **2-step verification** for the school's Supabase login (Account > Security).
 
 **Check:** sign in to the app as the director. Learners, Curriculum, Exams and Report cards all open, with the same children.
@@ -68,6 +77,7 @@ Only if the agreement says the school owns the code. Otherwise skip this part an
    - `SUPABASE_SERVICE_ROLE_KEY` (secret)
    - `GEMINI_API_KEY` (the new key from Part 5)
    - `GEMINI_MODEL` = `gemini-2.5-flash`
+   - `CRON_SECRET` = any long random text (locks the daily keep-awake so only Vercel can run it)
 4. Deploy. It gets a temporary address. Open it and sign in: everything should work there.
 5. **Keep the same address.** In the **old** Vercel project: Settings > Domains > remove `matansapp.vercel.app`
    (or delete the old project). Then in the **new** project: Settings > Domains > add `matansapp.vercel.app`.
@@ -93,6 +103,7 @@ In the browser, the old project's address no longer shows a different copy.
 
 - [ ] Every account (email, Supabase, GitHub, Vercel, Google AI) has 2-step verification on (action A11).
 - [ ] Supabase > Authentication > Sign In / Providers: "Allow new users to sign up" is still **off**.
+- [ ] Vercel > the new project > Settings > **Cron Jobs** shows `/api/keepalive` once a day, and the old project's one is gone.
 - [ ] Supabase > Advisors: Security and Performance show no new errors.
 - [ ] The director downloads a **data backup** from the Staff page, and keeps the file and its password apart.
 - [ ] The developer's old Vercel project is deleted, and the developer's personal copies of the keys are gone.

@@ -127,7 +127,7 @@ Supabase's **free plan keeps no backups** at all. Before this update, a damaged 
 | A5 | **Impact assessment (DPIA):** a short written assessment of the risks of holding children's health data and using AI, and the measures in this document. Sections 2 to 7 can be used as its base. | Director with advisor | Medium |
 | A6 | **Retention and deletion:** decide with the advisor how long records are kept after a child leaves, and set it on the Staff page (Data protection). The app's tools are built: download everything about a child, delete a child's records, and reminders when the period ends. Children who left before 29 Nov 2026 have no leaving date recorded: review them once on the Staff page. | Director decides | Medium |
 | A7 | **Breach plan:** one page saying who decides, how to change passwords and lock accounts, and how to tell the ODPC within 72 hours and guardians when needed. | Director | Medium |
-| A8 | **Backups:** download a locked backup at least monthly; test a restore once on a spare project. | Director | Medium |
+| A8 | **Backups:** download a locked backup every week (the Overview reminds the director); test a restore once on a spare project. | Director | Medium |
 | A9 | **Own the accounts:** move Supabase (and ideally Vercel and the Gemini key) into accounts owned by the school, not by individuals (task 10). | Director / developer | Medium |
 | A10 | **Staff:** strong passwords, no shared logins, sign out on shared computers, a screen lock on any phone used for the app; remove staff who leave on the Staff page. | All staff | Ongoing |
 | A11 | **Two-step login (2FA)** on the Supabase, Vercel, GitHub and school email accounts: whoever gets into these gets everything. | Director / developer | High |

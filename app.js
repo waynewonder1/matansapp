@@ -45,7 +45,7 @@ const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Commu
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
 let SUP_OK=true,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
-let PRIV_OK=false,RET=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false,ADAPT_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
+let PRIV_OK=false,RET=null,BKLAST=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false,ADAPT_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
 const PREF={size:0,hc:false};
@@ -167,10 +167,11 @@ async function probeSupport(){
   catch(e){SUP_OK=false}
   AI_OK=false;
   try{await run(sb.from("attendance").select("late,reason").limit(1));await run(sb.from("staff_attendance").select("id").limit(1));ATX_OK=true}catch(e){ATX_OK=false}
-  PRIV_OK=false;RET=null;
+  PRIV_OK=false;RET=null;BKLAST=null;
   try{await run(sb.from("learners").select("left_on").limit(1));const st=await run(sb.from("matan_settings").select("key,value"));PRIV_OK=true;
     const r=st.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
-    const la=st.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30"}catch(e){}
+    const la=st.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30";
+    const lb=st.find(x=>x.key==="last_backup");BKLAST=lb&&lb.value&&typeof lb.value.at==="string"?lb.value:null}catch(e){}
   CLOCK_OK=false;try{await run(sb.from("staff_attendance").select("time_out").limit(1));CLOCK_OK=true}catch(e){}
   EXAM_OK=false;try{await run(sb.from("exams").select("id").limit(1));await run(sb.from("exam_items").select("id").limit(1));EXAM_OK=true}catch(e){}
   ADAPT_OK=false;if(EXAM_OK)try{await run(sb.from("exam_items").select("adapted,adapted_look_for").limit(1));ADAPT_OK=true}catch(e){}
@@ -1713,7 +1714,9 @@ function bindTeach(){
 }
 
 /* ---------- data backup (director) ---------- */
-// Supabase's free plan keeps no backups, so the director downloads one here, at least once a month.
+// Supabase's free plan keeps no backups, so the director downloads one here, every week. The date of the last one is
+// kept in matan_settings (key last_backup), so the reminder is the same on every computer; this computer's own date
+// is the fallback when migration 12 is missing.
 // The file holds every record, including health information, so it is locked with a password (AES-256-GCM, key from
 // PBKDF2-SHA256). SQL/backup/make-restore.py opens it and turns it into a restore file for a new database.
 // Every table, with a sort order that is unique, so reading in pages of 1,000 never skips or repeats a row.
@@ -1724,8 +1727,11 @@ const BK_TABLES=[["staff",["id"]],["classes",["id"]],["learners",["id"]],["guard
  ["learner_questions",["id"]],["learner_question_records",["id"]],["staff_attendance",["id"]],["learner_tiers",["learner_id"]],["learner_reports",["learner_id"]],
  ["curriculum_items",["id"]],["curriculum_coverage",["id"]],["check_records",["id"]],["assessment_notes",["id"]],["report_comments",["learner_id","term_id"]]];
 const BK={busy:false,msg:"",err:"",done:""};
-const lastBackup=()=>{try{return localStorage.getItem("matan_last_backup")||""}catch(e){return ""}};
-const backupDue=()=>{const d=lastBackup();return !d||daysSince(d)>30};
+const BK_DAYS=7;
+const lastBackup=()=>{let here="";try{here=localStorage.getItem("matan_last_backup")||""}catch(e){}
+  const all=BKLAST&&BKLAST.at||"";return all&&(!here||all>here)?all:here};
+const lastBackupBy=()=>BKLAST&&BKLAST.at===lastBackup()&&BKLAST.by?BKLAST.by:"";
+const backupDue=()=>{const d=lastBackup();return !d||daysSince(d)>=BK_DAYS};
 async function bkRead(t,ord){
   let out=[],i=0;
   for(;;){let q=sb.from(t).select("*");ord.forEach(o=>{q=q.order(o)});const d=await run(q.range(i,i+999));out=out.concat(d);if(d.length<1000)return out;i+=1000}
@@ -1734,12 +1740,12 @@ function backupPanel(){
   if(!isHead())return "";
   const d=lastBackup();
   return `<div class="panel" id="backup"><h2>Data backup</h2>
-  <p class="muted" style="margin-top:0">Supabase’s free plan keeps <b>no backups</b>. If the database is lost or damaged, this file is the only copy of the children’s records. Download one at least once a month, and before any big change.</p>
+  <p class="muted" style="margin-top:0">Supabase’s free plan keeps <b>no backups</b>. If the database is lost or damaged, this file is the only copy of the children’s records. Download one <b>every week</b> (Friday afternoon is a good time), and before any big change.</p>
   <ul class="muted" style="margin:0 0 10px 18px;padding:0">
    <li>The file holds every child’s records, including health information, so it is locked with a password you choose here.</li>
    <li>Keep the password somewhere safe and separate from the file. <b>Without it the backup cannot be opened, by anyone.</b></li>
    <li>Keep the file on the school computer or a USB stick that is locked away. Never send it by WhatsApp or email. Delete old copies you no longer need.</li></ul>
-  <p style="margin:0 0 8px">${d?`Last backup on this computer: <b>${esc(fmtDate(d))}</b>${backupDue()?' <span class="tag warn">due</span>':""}`:'<span class="tag warn">No backup downloaded on this computer yet</span>'}</p>
+  <p style="margin:0 0 8px">${d?`Last backup: <b>${esc(fmtDate(d))}</b>${lastBackupBy()?" by "+esc(lastBackupBy()):""}${backupDue()?' <span class="tag warn">due</span>':""}`:'<span class="tag warn">No backup downloaded yet</span>'}</p>
   <div class="facts" style="max-width:560px;margin:0 0 10px">
    <label class="muted">Backup password (at least 10 characters)<br><input type="password" id="bk_pw" autocomplete="new-password" style="width:100%"></label>
    <label class="muted">Type it again<br><input type="password" id="bk_pw2" autocomplete="new-password" style="width:100%"></label></div>
@@ -1770,7 +1776,9 @@ function bindBackup(){
       const file={format:"matan-backup-locked",version:1,made_at:made,cipher:"AES-256-GCM",kdf:"PBKDF2-SHA256",iterations,salt:b64(salt),iv:b64(iv),counts,data:b64(ct)};
       const name=`matan-backup-${todayStr()}${DEMO?"-DEMO":""}.json`,url=URL.createObjectURL(new Blob([JSON.stringify(file)],{type:"application/json"}));
       const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-      if(!DEMO){try{localStorage.setItem("matan_last_backup",made)}catch(e){}}
+      if(!DEMO){try{localStorage.setItem("matan_last_backup",made)}catch(e){}
+        // remember it for every computer (a failure here does not matter: the file is already saved)
+        if(PRIV_OK)try{const v={at:made,by:ME.name};await run(sb.from("matan_settings").upsert({key:"last_backup",value:v,updated_by:ME.id,updated_at:made},{onConflict:"key"}));BKLAST=v}catch(e){}}
       BK.done=`Saved ${name}: ${counts.learners} learners, ${counts.assessment_records} assessment records, ${counts.attendance} attendance marks. Move it from Downloads to a safe place now.`;
     }catch(e){BK.err="The backup could not be made: "+((e&&e.message)||e)+". Nothing was saved. Please try again."}
     finally{BK.busy=false;BK.msg="";bkShow();const p1=$("bk_pw");if(p1)p1.value=""}
@@ -3260,7 +3268,7 @@ function homeView(){
   if(PRIV_OK&&isHead()){
     if(RET===null)todo.push(["Decide how long a child’s records are kept after they leave (Kenya Data Protection Act). Nothing is deleted by itself.",go("staff","Set it")]);
     else{const due=(OV.left||[]).filter(isDue).length;if(due)todo.push([`${due} child${due===1?"":"ren"} who left Matan more than ${RET} year${RET===1?"":"s"} ago: their records are due for deletion.`,go("staff","Review")])}}
-  if(isHead()&&!DEMO&&backupDue())todo.push([lastBackup()?`The last data backup on this computer was ${esc(fmtDate(lastBackup()))}. Download a new one (at least monthly).`:"No data backup has been downloaded on this computer yet. Supabase’s free plan keeps none.",go("staff","Staff page")]);
+  if(isHead()&&!DEMO&&backupDue())todo.push([lastBackup()?`The last data backup was ${esc(fmtDate(lastBackup()))}, ${daysSince(lastBackup())} days ago. Download a new one (every week).`:"No data backup has been downloaded yet. Supabase’s free plan keeps none.",go("staff","Staff page")]);
   const notDone=L.filter(l=>!done(l)).length;if(CUR&&notDone)todo.push([`${notDone} of ${L.length} learners are not fully assessed for ${esc(CUR)} yet.`,go("queue","Assessment")]);
 
   let h=`<div class="panel"><h2 style="margin-bottom:2px">Overview</h2><p class="muted" style="margin:0">${esc(when)} · ${esc(CUR||"No term set")}</p></div>

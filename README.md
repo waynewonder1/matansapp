@@ -169,10 +169,12 @@ No child's or guardian's name, phone number, email or ID number is sent to the A
 
 ## Backups
 
-**Children's records (do this monthly).** Supabase's free plan keeps no backups. The director downloads one from the Staff page (Data backup): one file with every record, locked with a password. Keep the file and the password in separate safe places. To restore into a new, empty project: run `SQL/0-rebuild-from-empty.sql` (and newer migrations), then `python -I SQL/backup/make-restore.py <backup file>`, which asks for the password and each staff member's email and writes a restore file to run in the SQL Editor (delete it afterwards). The restore step has been tested on made-up data but not yet in a real Supabase project: try it once on a spare project.
+**Children's records (do this every week).** Supabase's free plan keeps no backups. The director downloads one from the Staff page (Data backup); the Overview reminds the director when the last one (on any computer) is 7 days old. Each backup is one file with every record, locked with a password. Keep the file and the password in separate safe places. To restore into a new, empty project: run `SQL/0-rebuild-from-empty.sql` (and newer migrations), then `python -I SQL/backup/make-restore.py <backup file>`, which asks for the password and each staff member's email and writes a restore file to run in the SQL Editor (delete it afterwards). The restore step has been tested on made-up data but not yet in a real Supabase project: try it once on a spare project.
 
 **Database structure (after every new migration).**
 
 Run the five read-only queries in `SQL/backup/` in the SQL Editor, download each result as CSV, then run
 `python -I SQL/backup/make-rebuild.py tables.csv keys.csv code.csv security.csv data.csv` to refresh `SQL/0-rebuild-from-empty.sql`.
+
+**Keeping the free database awake.** Supabase's free plan pauses a project after 7 days without use (for example over the holidays). Vercel calls `api/keepalive.js` once a day at 07:00 Kenya time (`crons` in `vercel.json`); it asks the database one small question with the public key and returns no data. Optional: add `CRON_SECRET` (any long random text) in Vercel so only the daily run can call it. To check it: Vercel > the project > Settings > Cron Jobs.
 It holds the structure, security rules and question bank, not learner records. Do this after every new migration.
