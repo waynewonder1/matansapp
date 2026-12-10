@@ -343,6 +343,28 @@ setInterval(()=>{if(navigator.onLine&&obMine().length)obSync()},60000);  // rene
 if("serviceWorker" in navigator&&(location.protocol==="https:"||/^(localhost|127\.0\.0\.1)$/.test(location.hostname)))
   navigator.serviceWorker.register("sw.js").catch(e=>console.warn("Offline helper not started:",e&&e.message));
 
+/* ---------- install the app on a phone ---------- */
+// Android (Chrome, Edge, Samsung) offers its own install box: the button opens it. iPhones have none, so the button
+// shows the steps (Share > Add to Home Screen). Hidden once the app is installed and opened from its icon.
+const INST={ev:null,help:false,done:false};
+const instAlone=()=>{try{return matchMedia("(display-mode: standalone)").matches||navigator.standalone===true}catch(e){return false}};
+const instIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const instPhone=()=>/android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent)||instIOS();
+function instShow(){
+  const box=$("inst");if(!box)return;
+  if(INST.done||instAlone()||(!INST.ev&&!instPhone()&&!INST.help)){box.hidden=true;box.innerHTML="";return}
+  const steps=instIOS()?`On this iPhone: open this page in <b>Safari</b>, tap the <b>Share</b> button (the square with an arrow up), then <b>Add to Home Screen</b>, then <b>Add</b>.`
+    :`Open the browser menu (<b>⋮</b> at the top right), then <b>Install app</b> or <b>Add to Home screen</b>.`;
+  box.hidden=false;
+  box.innerHTML=`<button class="ghost" id="inst_go" style="margin:0">📲 Install the app</button>${INST.help?`<p class="inst-help" role="status">${steps} The Matan EDU icon then appears with your other apps.</p>`:""}`;
+  $("inst_go").onclick=async()=>{
+    if(INST.ev){const e=INST.ev;INST.ev=null;   // the browser's box can be opened only once
+      try{await e.prompt();const c=await e.userChoice;if(c&&c.outcome==="accepted")INST.done=true}catch(x){INST.help=true}instShow();return}
+    INST.help=!INST.help;instShow()};
+}
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();INST.ev=e;instShow()});
+addEventListener("appinstalled",()=>{INST.done=true;INST.ev=null;instShow()});
+
 /* ---------- sign in ---------- */
 async function boot(){
   try{
@@ -3352,7 +3374,7 @@ function demoBar(){
 
 /* ---------- page ---------- */
 function render(){
-  demoBar();
+  demoBar();instShow();
   const m=$("main");
   $("me").innerHTML=ME&&S.view!=="login"?`<span class="muted">Signed in as ${esc(ME.name)} · ${ROLEN[ME.role]||"Teacher"}</span> ${CLOCK_OK&&S.view!=="kiosk"?`<button class="primary" id="scanbtn" style="margin:0">Scan QR to sign in / out</button> `:""}<button class="ghost" id="signout">Sign out</button>`:"";
   const scb=$("scanbtn");if(scb)scb.onclick=()=>{S.view="scan";S.err="";render()};

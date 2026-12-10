@@ -319,3 +319,5 @@ body.exams-on .autoplan{bottom:96px}
 .btnlike{display:inline-flex;align-items:center;margin-top:0}
 .btnlike.disabled{opacity:.5;pointer-events:none}
 .mk-thumb{max-width:220px;max-height:160px;border:2px solid var(--line);border-radius:8px;vertical-align:middle}
+#inst{flex-basis:100%}
+.inst-help{margin:8px 0 0;font-size:.9rem;line-height:1.45;max-width:560px}
