@@ -162,25 +162,29 @@ async function loadInsight(l){
   l.ai=rows.length?{id:rows[0].id,content:rows[0].content,model:rows[0].model,at:fmtDate(rows[0].generated_at),by:rows[0].reviewed_by?STAFF[rows[0].reviewed_by]||"a staff member":""}:null;
 }
 // Support features need migration-4. Check for it first, so the app still loads if it has not been run.
+// Every check is one tiny read; they all go at the same time (one wait instead of about 25 in a row, which made
+// the app slow to open on phones). A check passes only if all its reads work; a missing migration makes it fail.
 async function probeSupport(){
-  try{await run(sb.from("learner_goals").select("id").limit(1));await run(sb.from("assessment_records").select("adapted").limit(1));SUP_OK=true}
-  catch(e){SUP_OK=false}
-  AI_OK=false;
-  try{await run(sb.from("attendance").select("late,reason").limit(1));await run(sb.from("staff_attendance").select("id").limit(1));ATX_OK=true}catch(e){ATX_OK=false}
-  PRIV_OK=false;RET=null;BKLAST=null;
-  try{await run(sb.from("learners").select("left_on").limit(1));const st=await run(sb.from("matan_settings").select("key,value"));PRIV_OK=true;
-    const r=st.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
-    const la=st.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30";
-    const lb=st.find(x=>x.key==="last_backup");BKLAST=lb&&lb.value&&typeof lb.value.at==="string"?lb.value:null}catch(e){}
-  CLOCK_OK=false;try{await run(sb.from("staff_attendance").select("time_out").limit(1));CLOCK_OK=true}catch(e){}
-  EXAM_OK=false;try{await run(sb.from("exams").select("id").limit(1));await run(sb.from("exam_items").select("id").limit(1));EXAM_OK=true}catch(e){}
-  ADAPT_OK=false;if(EXAM_OK)try{await run(sb.from("exam_items").select("adapted,adapted_look_for").limit(1));ADAPT_OK=true}catch(e){}
-  if(SUP_OK){try{await run(sb.from("learner_questions").select("id").limit(1));await run(sb.from("learner_goals").select("source").limit(1));AI_OK=true}catch(e){}}
-  TIER_OK=false;MONTH_OK=false;
-  if(AI_OK){try{await run(sb.from("learner_tiers").select("learner_id").limit(1));await run(sb.from("learner_reports").select("learner_id").limit(1));await run(sb.from("learner_questions").select("month,sub_strand").limit(1));await run(sb.from("learner_goals").select("month").limit(1));TIER_OK=true;MONTH_OK=true}catch(e){}}
+  const ok=(...qs)=>Promise.all(qs.map(q=>run(q))).then(()=>true,()=>false),one=t=>sb.from(t);
+  const [sup,atx,priv,clock,exam,adapt,ai,month,chk,cov]=await Promise.all([
+    ok(one("learner_goals").select("id").limit(1),one("assessment_records").select("adapted").limit(1)),
+    ok(one("attendance").select("late,reason").limit(1),one("staff_attendance").select("id").limit(1)),
+    Promise.all([run(one("learners").select("left_on").limit(1)),run(one("matan_settings").select("key,value"))]).then(r=>r[1],()=>null),
+    ok(one("staff_attendance").select("time_out").limit(1)),
+    ok(one("exams").select("id").limit(1),one("exam_items").select("id").limit(1)),
+    ok(one("exam_items").select("adapted,adapted_look_for").limit(1)),
+    ok(one("learner_questions").select("id").limit(1),one("learner_goals").select("source").limit(1)),
+    ok(one("learner_tiers").select("learner_id").limit(1),one("learner_reports").select("learner_id").limit(1),one("learner_questions").select("month,sub_strand").limit(1),one("learner_goals").select("month").limit(1)),
+    ok(one("check_records").select("id").limit(1),one("assessment_notes").select("id").limit(1),one("report_comments").select("term_id").limit(1)),
+    ok(one("curriculum_items").select("id").limit(1),one("curriculum_coverage").select("id").limit(1))]);
+  SUP_OK=sup;ATX_OK=atx;CLOCK_OK=clock;EXAM_OK=exam;ADAPT_OK=exam&&adapt;AI_OK=sup&&ai;TIER_OK=MONTH_OK=AI_OK&&month;CHK_OK=chk;COV_OK=cov;
+  PRIV_OK=!!priv;RET=null;BKLAST=null;
+  if(priv){const r=priv.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
+    const la=priv.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30";
+    const lb=priv.find(x=>x.key==="last_backup");BKLAST=lb&&lb.value&&typeof lb.value.at==="string"?lb.value:null}
 }
 async function loadAll(){
-  await probeSupport();await probeStage3();
+  await probeSupport();   // also checks for the stage-3 tables (checks, curriculum)
   const [cl,tm,ar,st,lr,gu]=await Promise.all([
     run(sb.from("classes").select("id,name,teacher_id")),
     run(sb.from("terms").select("id,label").order("id")),
@@ -198,17 +202,19 @@ async function loadAll(){
   ar.forEach(a=>{let i=AREAS.findIndex(x=>x.full===a.name),pg=false;if(i<0){i=AREAS_PG.findIndex(x=>x.full===a.name);pg=i>=0}
     if(i>=0){AREAIDX[a.id]=i;if(pg)AREAIDC.PG[i]=a.id;else{AREAID[i]=a.id;AREAIDC.PP1[i]=a.id;AREAIDC.PP2[i]=a.id}}});
   if(Object.keys(AREAIDX).length<5)S.err="The learning area names in the database are out of date, so some scores and questions will not show. Run migration-3.sql in Supabase, then refresh this page.";
-  await loadQuestions();
   L=lr.map((r,i)=>({id:r.id,n:i,name:r.full_name,cls:CLASSID[r.class_id],age:r.birth_year?new Date().getFullYear()-r.birth_year:null,
     joined:r.joined_on?new Date(r.joined_on).toLocaleDateString("en-GB",{month:"short",year:"numeric"}):"",att:null,guardian:"",phone:"",
     scores:[],labels:[],cur:[null,null,null,null,null],log:[],notes:[],loaded:false}));
   if(!isAdmin())L=L.filter(l=>TEACHID[l.cls]===ME.id);
   gu.forEach(g=>{const l=byId(g.learner_id);if(l&&!l.guardian){l.guardian=g.name;l.phone=g.phone||""}});
-  await loadScores();
-  if(EXAM_OK){try{await loadExams()}catch(e){console.warn("Exams:",e&&e.message)}}
-  AGR=await fetchAll("rater_agreement","learner_id,term_id,competency_id,gap","learner_id");
-  await loadAttendance();
-  await loadSupportAll();
+  // these do not depend on each other, so they load at the same time
+  await Promise.all([
+    loadQuestions(),
+    EXAM_OK?loadExams().catch(e=>console.warn("Exams:",e&&e.message)):null,
+    fetchAll("rater_agreement","learner_id,term_id,competency_id,gap","learner_id").then(r=>{AGR=r}),
+    loadAttendance(),
+    loadSupportAll()]);
+  await loadScores();   // needs the questions and the exam list (for scores still waiting to upload)
 }
 async function loadAttendance(){
   const att=await fetchAll("attendance","learner_id,present","learner_id"),cnt={};
@@ -447,15 +453,17 @@ async function loadSupportAll(){
       fetchAll("learner_support_profiles","learner_id,pathway","learner_id"),
       fetchAll("learner_goals","id,learner_id,domain,goal,baseline,target,target_date,status,achieved_on,created_at"+(AI_OK?",source,rationale":""),"created_at"),
       fetchAll("goal_progress","goal_id,level,note,entered_at","entered_at")]);
-    const pq=AI_OK?await fetchAll("learner_questions","learner_id,status"+(MONTH_OK?",month":""),"created_at"):[];
+    const [pq,cs,tr]=await Promise.all([
+      AI_OK?fetchAll("learner_questions","learner_id,status"+(MONTH_OK?",month":""),"created_at"):[],
+      AI_OK?fetchAll("learner_consents","learner_id,kind,withdrawn_on","learner_id"):[],
+      TIER_OK?fetchAll("learner_tiers","learner_id,declared,suggested_tier,suggestion_reason,confirmed_tier,confirmed_at","learner_id"):[]]);
     SUP_OK=true;clearSupport();
     const by={};pg.forEach(p=>(by[p.goal_id]=by[p.goal_id]||[]).push(p));
     pr.forEach(p=>{const l=byId(p.learner_id);if(l){l.hasPlan=true;l.pathway=p.pathway}});
     gl.forEach(g=>{const l=byId(g.learner_id);if(!l)return;g.prog=by[g.id]||[];g.st=goalState(g);l.goals.push(g);if(g.status==="proposed")l.pend++});
     pq.forEach(q=>{const l=byId(q.learner_id);if(!l)return;if(q.status==="proposed")l.pend++;if(MONTH_OK&&q.month===monthFirst()&&(q.status==="proposed"||q.status==="approved"))l.mdone=true});
-    if(AI_OK){const cs=await fetchAll("learner_consents","learner_id,kind,withdrawn_on","learner_id");cs.forEach(c=>{const l=byId(c.learner_id);if(l&&c.kind==="gemini"&&!c.withdrawn_on)l.aic=true})}
-    if(TIER_OK){const tr=await fetchAll("learner_tiers","learner_id,declared,suggested_tier,suggestion_reason,confirmed_tier,confirmed_at","learner_id");
-      tr.forEach(t=>{const l=byId(t.learner_id);if(l)l.tier={declared:t.declared,suggested:t.suggested_tier,reason:t.suggestion_reason||"",confirmed:t.confirmed_tier,at:t.confirmed_at}})}
+    cs.forEach(c=>{const l=byId(c.learner_id);if(l&&c.kind==="gemini"&&!c.withdrawn_on)l.aic=true});
+    tr.forEach(t=>{const l=byId(t.learner_id);if(l)l.tier={declared:t.declared,suggested:t.suggested_tier,reason:t.suggestion_reason||"",confirmed:t.confirmed_tier,at:t.confirmed_at}});
   }catch(e){SUP_OK=false;console.warn("Support tables are not available yet:",e&&e.message);clearSupport()}
 }
 // Full load for one learner's profile.
@@ -2788,11 +2796,6 @@ async function openPdf(c,page){
 function bindPdf(){document.querySelectorAll("[data-pdf]").forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();openPdf(b.dataset.pdf,+b.dataset.pg||0)})}
 const CHKMAX=5;
 const uniq=a=>[...new Set(a.filter(Boolean))];
-async function probeStage3(){
-  CHK_OK=false;COV_OK=false;
-  try{await run(sb.from("check_records").select("id").limit(1));await run(sb.from("assessment_notes").select("id").limit(1));await run(sb.from("report_comments").select("term_id").limit(1));CHK_OK=true}catch(e){}
-  try{await run(sb.from("curriculum_items").select("id").limit(1));await run(sb.from("curriculum_coverage").select("id").limit(1));COV_OK=true}catch(e){}
-}
 // The director's name for the report card signature line (left blank if the account is just called "Director").
 const STAFFHEAD=()=>{const h=STAFFROWS.find(x=>x.role==="head");return h&&!/^director$/i.test(h.name.trim())?h.name:""};
 const termIdOf=label=>{const k=Object.keys(TERMID).find(k=>TERMID[k]===label);return k===undefined?null:Number(k)};
@@ -3224,17 +3227,17 @@ function bindPm(){
 /* ---------- director overview ---------- */
 // The director's and senior teacher's first page: how each class is doing today and this term, and what needs attention.
 // It reads only what the app already has, plus today's registers and this term's report comments.
-const OV={loaded:false,day:"",att:[],staff:[],rc:[]};
+const OV={loaded:false,day:"",att:[],staff:[],rc:[],at:0};
 async function loadOverview(){
   const d=todayStr(),opt=p=>p.catch(e=>{console.warn("Overview:",e&&e.message);return []});
   const [att,st,rc]=await Promise.all([
     opt(run(sb.from("attendance").select("learner_id,present").eq("day",d).range(0,4999))),
-    ATX_OK?opt(run(sb.from("staff_attendance").select("staff_id,status").eq("day",d))):Promise.resolve([]),
+    ATX_OK?opt(run(sb.from("staff_attendance").select("staff_id,status,time_in"+(CLOCK_OK?",time_out":"")).eq("day",d))):Promise.resolve([]),
     CHK_OK&&CURID?opt(fetchAll("report_comments","learner_id,teacher_comment,head_comment,term_id","learner_id")):Promise.resolve([])]);
   const left=PRIV_OK&&isHead()?await opt(run(sb.from("learners").select("id,left_on").eq("active",false))):[];
   if(EXAM_OK&&isAdmin())EX.list=await opt(loadExamList());
   await ensureCurr();
-  Object.assign(OV,{loaded:true,day:d,att,staff:st,rc:rc.filter(r=>r.term_id===CURID),left});
+  Object.assign(OV,{loaded:true,day:d,att,staff:st,rc:rc.filter(r=>r.term_id===CURID),left,at:Date.now()});
 }
 // Why a child is on the "keep an eye on" list, in plain words.
 function watchWhy(l){
@@ -3279,6 +3282,7 @@ function homeView(){
    <div class="stat"><b>${watch.length}</b><span>Children to keep an eye on</span></div>
    <div class="stat"><b>${qPend+(AI_OK?aiPend:0)}</b><span>Waiting for approval</span></div></div>`;
 
+  h+=todayBox(weekend);
   h+=`<div class="panel"><h2>Needs attention</h2>${todo.length?`<ul class="ov-todo">${todo.map(t=>`<li><span>${t[0]}</span>${t[1]}</li>`).join("")}</ul>`:'<p class="muted" style="margin:0">Nothing needs attention right now.</p>'}</div>`;
 
   h+=`<div class="panel"><h2>Classes</h2><p class="muted">Averages are for ${esc(CUR)}, from 0 to 5, for children assessed in all areas. Classes are small, so one child can move an average a lot.</p>
@@ -3298,11 +3302,34 @@ function homeView(){
   h+=`<div class="panel"><h2>Children to keep an eye on</h2><p class="muted">Low or falling scores, attendance under 80%, or a support goal without a recent check-in. This is a prompt to talk with the teacher, not a judgement on the child.</p>
   ${watch.length?`<div class="scroll"><table><thead><tr><th>Learner</th><th>Class</th><th>Why</th><th></th></tr></thead><tbody>${watch.slice(0,15).map(x=>`<tr><td><b>${esc(x.l.name)}</b></td><td>${x.l.cls}</td><td>${esc(x.w.join(", "))}</td><td><button class="ghost" data-open="${x.l.id}" style="padding:2px 10px;font-size:.8rem">Open</button></td></tr>`).join("")}</tbody></table></div>${watch.length>15?`<p class="muted">And ${watch.length-15} more. See the Learners page.</p>`:""}`:'<p class="muted" style="margin:0">No one right now.</p>'}</div>`;
 
-  if(ATX_OK&&STAFFROWS.length){const by={};OV.staff.forEach(s=>{by[s.staff_id]=s.status});
-    h+=`<div class="panel"><h2>Staff today</h2><div class="tools">${staffList().map(s=>`<span class="tag ${by[s.id]==="present"?"ok":by[s.id]?"warn":""}">${esc(s.name)} · ${by[s.id]?STAT[by[s.id]]:"Not marked"}</span>`).join(" ")}</div></div>`}
   return h;
 }
+// Today's staff sign-ins at a glance: who is in (and when), who was late, who is not in yet, who signed out.
+// Times come from the QR sign-in or from the director's register. The Refresh button reads them again.
+function todayBox(weekend){
+  if(!ATX_OK||!STAFFROWS.length)return "";
+  const by={};OV.staff.forEach(r=>{by[r.staff_id]=r});
+  const t=x=>x?esc(String(x).slice(0,5)):"";
+  const rank=r=>!r?2:r.status==="late"?1:r.status==="present"?0:3;   // in, late, not in yet, absent or leave
+  const people=staffList().sort((a,b)=>rank(by[a.id])-rank(by[b.id])||String((by[a.id]||{}).time_in||"99").localeCompare(String((by[b.id]||{}).time_in||"99"))||a.name.localeCompare(b.name));
+  const isIn=r=>r&&(r.status==="present"||r.status==="late");
+  const inN=people.filter(s=>isIn(by[s.id])).length,late=people.filter(s=>by[s.id]&&by[s.id].status==="late").length,
+        outN=people.filter(s=>by[s.id]&&by[s.id].time_out).length,notIn=people.filter(s=>!by[s.id]).length,
+        away=people.filter(s=>by[s.id]&&!isIn(by[s.id])).length;
+  const row=s=>{const r=by[s.id];let what;
+    if(!r)what=weekend?'<span class="muted">—</span>':'<span class="tag">Not in yet</span>';
+    else if(!isIn(r))what=`<span class="tag">${esc(STAT[r.status]||r.status)}</span>`;
+    else what=`${r.status==="late"?'<span class="tag warn">Late</span>':'<span class="tag ok">In</span>'}${r.time_in?" at "+t(r.time_in):""}${r.time_out?` · <span class="muted">left at ${t(r.time_out)}</span>`:""}`;
+    return `<li><span><b>${esc(s.name)}</b> <span class="muted">${esc(ROLEN[s.role]||"")}</span></span><span>${what}</span></li>`};
+  const upd=OV.at?new Date(OV.at).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):"";
+  const sum=weekend&&!inN?"Weekend: nobody is expected.":`<b>${inN} of ${people.length}</b> signed in${late?` · <b>${late}</b> late`:""}${notIn&&!weekend?` · <b>${notIn}</b> not in yet`:""}${away?` · ${away} absent or on leave`:""}${outN?` · ${outN} signed out`:""}${CLOCK_OK?` · late after ${esc(LATE)}`:""}`;
+  return `<div class="panel" id="ov_today"><h2 style="margin-bottom:2px">Today: staff sign-in</h2>
+   <p class="muted" style="margin:0 0 8px">${sum}</p>
+   <ul class="ov-todo">${people.map(row).join("")}</ul>
+   <p style="margin:8px 0 0"><button class="ghost" id="ov_refresh" style="padding:2px 10px;font-size:.8rem">Refresh</button> <span class="muted">Updated ${upd}.</span> <button class="ghost" data-go="att" style="padding:2px 10px;font-size:.8rem">Teacher register</button></p></div>`;
+}
 function bindHome(){
+  const rf=$("ov_refresh");if(rf)rf.onclick=()=>{OV.loaded=false;render()};
   document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>{const v=b.dataset.go;S.view=v;S.err="";if(v==="att"){AT.loaded=false;TA.loaded=false}if(v==="teach")TD=null;if(v==="staff")SD.loaded=false;render()});
   document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{S.sel=b.dataset.open;S.view="profile";S.err="";render()});
 }
