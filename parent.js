@@ -139,8 +139,9 @@
     const want = [...new Set(paths.map(picPath).filter((p) => p && !S.url[p]))];
     if (!want.length || DEMO) return;
     for (let i = 0; i < want.length; i += 100) {
-      const { data } = await sb.storage.from("parent-photos").createSignedUrls(want.slice(i, i + 100), 3600);
-      (data || []).forEach((x) => { if (x.signedUrl) S.url[x.path] = x.signedUrl; });
+      const { data, error } = await sb.storage.from("parent-photos").createSignedUrls(want.slice(i, i + 100), 3600);
+      if (error) throw error;
+      (data || []).forEach((x) => { if (x.signedUrl) S.url[x.path] = x.signedUrl; else S.picErr = x.error || "a photo could not be opened"; });
     }
   }
   const picUrl = (p) => S.url[picPath(p)] || "";
@@ -159,7 +160,7 @@
     S.greet = ((lk.data || []).find((x) => x.greeting) || {}).greeting || "";
     if (!ids.length) {
       const st = await sb.from("staff").select("id").eq("id", user.id).maybeSingle();
-      return { kids: [], staff: !!(st && st.data) };
+      return { kids: [], staff: !!(st && st.data), uid: user.id };
     }
     const [sn, ps, rd] = await Promise.all([
       sb.from("parent_snapshots").select("learner_id,data,updated_at").in("learner_id", ids),
@@ -172,7 +173,8 @@
       posts = await sb.from("school_posts").select("id,class_id,audience,title,body,needs_action,due_on,author,created_at").is("removed_at", null).order("created_at", { ascending: false }).limit(60);
     S.posts = posts.error ? [] : posts.data || [];
     S.reads = {}; (rd.data || []).forEach((r) => { S.reads[r.post_id] = r; });
-    try { await signPhotos(S.kids.map((k) => k.photo).concat(S.posts.flatMap((p) => p.photos || []))); } catch (e) {}
+    S.picErr = "";
+    try { await signPhotos(S.kids.map((k) => k.photo).concat(S.posts.flatMap((p) => p.photos || []))); } catch (e) { S.picErr = (e && e.message) || String(e); console.warn("Photos:", S.picErr); }
     return { kids: S.kids, waiting: ids.length - S.kids.length };
   }
 
@@ -370,6 +372,7 @@
     collectPics();
     h += S.kids.map(kidHead).join("");
     h += pushCard();
+    if (S.picErr) h += `<p class="note watch">Some photos could not be opened (${esc(S.picErr)}). Press Refresh in a moment; if it stays, tell the school.</p>`;
     h += weekCard();
     h += `<section class="panel pv-card"><h2 class="pv-sec">🔔 ${needs.length ? `${needs.length} thing${needs.length === 1 ? "" : "s"} the school needs from you` : "Nothing needed from you right now"}</h2>
       ${needs.length ? needs.map((p) => postHtml(p, true)).join("") : `<p class="muted" style="margin:4px 0 0">When the class needs something (things to bring, a form, a meeting), it shows here.</p>`}</section>`;
@@ -397,7 +400,24 @@
     if (!r) { SIGNED = false; instShow(); return loginView(); }
     SIGNED = true; instShow();
     if (r.staff) {
-      main.innerHTML = `<div class="panel pv-card"><h2>This app is for parents</h2><p>You are signed in on this phone as school staff.</p><a class="primary pv-link" href="./">Open the staff app</a></div>`;
+      // staff who are also parents at the school: sign out of the staff app here, then sign in as a parent
+      const waiting = (() => { try { return JSON.parse(localStorage.getItem("matan_outbox") || "[]").filter((x) => x.owner === r.uid).length; } catch (e) { return 0; } })();
+      const draw = (ask) => {
+        main.innerHTML = `<div class="panel pv-card"><h2>This app is for parents</h2><p>You are signed in on this phone as school staff.</p>
+          ${ask ? `<p class="note watch">Sign out of the staff app on this phone? You can sign in to it again with your email and password.${waiting ? ` <b>${waiting} save${waiting === 1 ? " has" : "s have"} not uploaded yet:</b> open the staff app with internet first, or ${waiting === 1 ? "it waits" : "they wait"} on this phone until you sign in there again.` : ""}</p>
+            <p><button class="primary" id="pv_asp">Yes, sign out and sign in as a parent</button> <button class="ghost" id="pv_no">Cancel</button></p>`
+          : `<p><a class="primary pv-link" href="./">Open the staff app</a> <button class="ghost" id="pv_asp">Sign in as a parent</button></p>
+            <p class="muted" style="font-size:.9rem">For staff who also have a child at the school. One phone can be signed in to only one of the two apps at a time.</p>`}</div>`;
+        $("pv_asp").onclick = ask ? async () => {
+          $("pv_asp").disabled = true;
+          if (DEMO) S.demoParent = true; else await sb.auth.signOut({ scope: "local" }).catch(() => {});
+          try { ["matan_cache_owner", "matan_synced_at", "matan_marks_draft"].forEach((k) => localStorage.removeItem(k)); } catch (e) {}
+          if (window.caches) caches.delete("matan-data").catch(() => {});
+          SIGNED = false; instShow(); loginView();
+        } : () => draw(true);
+        const no = $("pv_no"); if (no) no.onclick = () => draw(false);
+      };
+      draw(false);
       return;
     }
     if (!r.kids.length) {
@@ -427,6 +447,7 @@
 
   // ---------- made-up data for ?demo ----------
   function demoLoad() {
+    if (/[?&]demo=staff/.test(location.search) && !S.demoParent) return { kids: [], staff: true, uid: "demo-staff" };   // a staff member's phone
     if (S.kids.length) return { kids: S.kids };
     const days = [], d = new Date();
     for (let i = 0; days.length < 10 && i < 20; i++) {
