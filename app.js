@@ -192,7 +192,7 @@ async function loadAll(){
     run(sb.from("learning_areas").select("id,name").order("id")),
     run(sb.from("staff").select("id,name,role"+(ATX_OK?",phone":""))),
     run(sb.from("learners").select("id,full_name,class_id,birth_year,joined_on").eq("active",true).order("full_name")),
-    run(sb.from("guardians").select("learner_id,name,phone"))]);
+    run(sb.from("guardians").select("id,learner_id,name,phone"))]);
   CLASSID={};CLASSIDS={};TEACH={};TEACHID={};
   cl.forEach(c=>{CLASSID[c.id]=c.name;CLASSIDS[c.name]=c.id});
   STAFF=Object.fromEntries(st.map(s=>[s.id,s.name]));STAFFROWS=st;
@@ -207,7 +207,7 @@ async function loadAll(){
     joined:r.joined_on?new Date(r.joined_on).toLocaleDateString("en-GB",{month:"short",year:"numeric"}):"",att:null,guardian:"",phone:"",
     scores:[],labels:[],cur:[null,null,null,null,null],log:[],notes:[],loaded:false}));
   if(!isAdmin())L=L.filter(l=>TEACHID[l.cls]===ME.id);
-  gu.forEach(g=>{const l=byId(g.learner_id);if(l&&!l.guardian){l.guardian=g.name;l.phone=g.phone||""}});
+  gu.forEach(g=>{const l=byId(g.learner_id);if(l&&!l.gid){l.gid=g.id;l.guardian=g.name;l.phone=g.phone||""}});
   // these do not depend on each other, so they load at the same time
   await Promise.all([
     loadQuestions(),
@@ -1125,6 +1125,12 @@ function profileView(){
    <div style="flex:1;min-width:240px"><h2 style="font-size:1.7rem">${esc(l.name)}</h2>
    <dl class="facts"><div><dt>Class</dt><dd>${l.cls}</dd></div><div><dt>Class teacher</dt><dd>${esc(TEACH[l.cls]||"")}</dd></div><div><dt>Age</dt><dd>${l.age!==null?l.age+" years":"—"}</dd></div><div><dt>Joined</dt><dd>${l.joined||"—"}</dd></div>
    <div><dt>Attendance</dt><dd>${l.att!==null?l.att+"%":"Not recorded"}</dd></div><div><dt>Guardian</dt><dd>${esc(l.guardian||"—")}</dd></div><div><dt>Guardian phone</dt><dd>${esc(l.phone||"—")}</dd></div><div><dt>Average score</dt><dd>${c?f1(avg(c))+" out of 5":"—"}</dd></div></dl>
+   ${isAdmin()?(S.gedit===l.id?`<div class="note" style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+     <label class="muted">Guardian name<br><input id="g_name" maxlength="80" value="${esc(l.guardian)}" placeholder="For example: Mama Amani"></label>
+     <label class="muted">Guardian phone<br><input id="g_phone" maxlength="20" inputmode="tel" value="${esc(l.phone)}" placeholder="0712 345 678"></label>
+     <button class="primary" id="g_save">Save</button><button class="ghost" id="g_cancel">Cancel</button>
+     ${PAR_OK?`<span class="muted" style="flex-basis:100%;font-size:.85rem">If you change the phone number, the old phone loses the parent app for ${esc(l.name.split(" ")[0])} at once. Then send a new invite link.</span>`:""}</div>`
+    :`<button class="ghost" id="gedit" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">${l.gid?"Edit guardian":"Add guardian"}</button>`):""}
    ${ME.role==="head"?(S.leave===l.id?`<p class="note watch" style="margin:8px 0">Mark ${esc(l.name)} as having left Matan? They disappear from the lists. Their records are kept. <button class="ghost" id="leaveyes" style="padding:2px 10px;font-size:.8rem">Yes, mark as left</button> <button class="ghost" id="leaveno" style="padding:2px 10px;font-size:.8rem">Cancel</button></p>`:`<button class="ghost" id="dpexp" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem" ${DP.busy===l.id?"disabled":""}>${DP.busy===l.id?"Preparing…":"Download everything about "+esc(l.name.split(" ")[0])}</button><button class="ghost" id="leavebtn" style="margin:8px 8px 0 0;padding:4px 12px;font-size:.85rem">Mark as left school</button>`):""}${S.pmsg&&S.pmsg.id===l.id?`<div class="note ${S.pmsg.bad?"watch":"good"}" role="status" style="margin:8px 0 0">${esc(S.pmsg.t)}</div>`:""}
    ${(()=>{const e=qExam(l.cls),st=profExamState(l,e),nm=e?esc(KIND[e.kind]+": "+e.title):CUR+" assessment (whole question bank)";
      if(st==="done")return `<span class="tag ok" style="margin-top:8px;display:inline-block;padding:8px 12px">✓ ${nm}: assessed</span> <span class="muted" style="font-size:.85rem">To change a mark, use “Correct mine” in the records below.</span>`;
@@ -1161,6 +1167,21 @@ function bindProfile(){
     loadExamItems(e.id).then(()=>{if(S.view==="profile")rr()}).catch(()=>{GAVE["exi"+e.id]=1;if(S.view==="profile")rr()}).finally(()=>{delete S["pxi"+e.id]})}}
   [["gochk",()=>beginCheck(l.id)],["gochk2",()=>beginCheck(l.id)],["gorep",()=>{S.rcls=l.cls;S.rsel=l.id;S.rterm=null;S.view="rep";render()}]].forEach(([id,f])=>{const e=$(id);if(e)e.onclick=f});
   const lb=$("leavebtn");if(lb)lb.onclick=()=>{S.leave=l.id;rr()};
+  const ge=$("gedit");if(ge)ge.onclick=()=>{S.gedit=l.id;S.pmsg=null;rr()};
+  const gc=$("g_cancel");if(gc)gc.onclick=()=>{S.gedit=null;rr()};
+  const gs=$("g_save");if(gs)gs.onclick=async()=>{
+    const name=$("g_name").value.trim(),phone=$("g_phone").value.trim(),say=(t,bad)=>{S.pmsg={id:l.id,t,bad};rr()};
+    if(!name)return say("Type the guardian's name.",true);
+    if(phone&&!waNumber(phone))return say("That phone number does not look right. Type it like 0712 345 678.",true);
+    gs.disabled=true;
+    try{const moved=waNumber(phone)!==waNumber(l.phone);
+      if(l.gid)await run(sb.from("guardians").update({name,phone:phone||null}).eq("id",l.gid));
+      else{const r=await run(sb.from("guardians").insert({learner_id:l.id,name,phone:phone||null}).select("id"));l.gid=r&&r[0]&&r[0].id}
+      let cut=0;
+      if(moved&&PAR_OK&&l.gid){const r=await run(sb.from("parent_links").delete().eq("learner_id",l.id).eq("guardian_id",l.gid).select("user_id"));cut=(r||[]).length}
+      l.guardian=name;l.phone=phone;S.gedit=null;
+      say(`Saved.${cut?" The old phone no longer has the parent app for "+l.name.split(" ")[0]+": send a new invite link (Parents > Invite parents).":""}`,false)}
+    catch(e){gs.disabled=false;fail(e)}};
   const dx=$("dpexp");if(dx)dx.onclick=()=>exportLearner(l.id).then(()=>{S.pmsg={id:l.id,t:DP.err||DP.msg,bad:!!DP.err};DP.err="";DP.msg="";rr()});
   const ln=$("leaveno");if(ln)ln.onclick=()=>{S.leave=null;rr()};
   const ly=$("leaveyes");if(ly)ly.onclick=async()=>{
@@ -3133,8 +3154,10 @@ function bindRep(){
 // itself after loading, from the same figures as the term update and the report card: first name, class, attendance,
 // the level in each learning area, what the child does best, one tip for home, and the teacher-checked AI summary
 // for parents. Never support tiers, needs, health, teacher notes or other children. Only changed summaries are sent.
-let PSYNC_T=0,PSYNC_BUSY=false;
-function parentSyncSoon(){if(!PAR_OK)return;clearTimeout(PSYNC_T);PSYNC_T=setTimeout(()=>parentSync().catch(e=>console.warn("Parent page:",e&&e.message)),2500)}
+let PSYNC_T=0,PSYNC_BUSY=false,PSYNC_AGAIN=false,PSYNC_ERR="";
+// Runs in the background. A failure is shown on Parents > Invite parents (not only in the console), and a request
+// that comes while a sync is running is done right after it (so a newly added child is never missed).
+function parentSyncSoon(){if(!PAR_OK)return;clearTimeout(PSYNC_T);PSYNC_T=setTimeout(()=>parentSync().then(()=>{PSYNC_ERR=""}).catch(e=>{PSYNC_ERR=(e&&e.message)||"unknown error";console.warn("Parent page:",PSYNC_ERR)}),2500)}
 const strHash=t=>{let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return h.toString(36)};
 function parentData(l,ins){
   const s=pmScores(l),ks=s?s.sc.map((v,k)=>[v,k]).filter(x=>x[0]!==null):[];
@@ -3147,9 +3170,13 @@ function parentData(l,ins){
     best:best?areaName(l.cls,best[1]):"",tip:homeTip(l.cls,low?low[1]:0),
     note:p&&p.summary?{summary:String(p.summary).slice(0,800),strengths:list(p.strengths),ideas:list(p.ideas)}:null};
 }
-async function parentSync(){
-  if(!PAR_OK||!ME||PSYNC_BUSY||!navigator.onLine||!L.length)return;
-  PSYNC_BUSY=true;
+// force: ids of children whose summary is written now even if it looks unchanged (used before an invite link is made).
+async function parentSync(force){
+  if(!PAR_OK||!ME||!L.length)return;
+  if(force){if(!navigator.onLine)throw new Error("No internet connection.");for(let i=0;i<100&&PSYNC_BUSY;i++)await new Promise(r=>setTimeout(r,300))}
+  else if(!navigator.onLine)return;
+  if(PSYNC_BUSY){PSYNC_AGAIN=true;return}
+  PSYNC_BUSY=true;PSYNC_AGAIN=false;
   try{
     const key="matan_par_sync_"+ME.id;let seen={};try{seen=JSON.parse(localStorage.getItem(key)||"{}")}catch(e){}
     const ids=L.map(l=>l.id),ins={};
@@ -3163,7 +3190,7 @@ async function parentSync(){
         run(sb.from("child_photos").select("learner_id,path").in("learner_id",part))]);
       const okc=new Set(cs.filter(c=>!c.withdrawn_on).map(c=>c.learner_id));ph.forEach(p=>{if(okc.has(p.learner_id))pics[p.learner_id]=p.path})}
     const rows=[],at=new Date().toISOString();
-    L.forEach(l=>{const d={...parentData(l,ins[l.id]),photo:pics[l.id]||""},h=strHash(JSON.stringify(d));if(seen[l.id]===h)return;rows.push({r:{learner_id:l.id,data:{...d,at},updated_by:ME.id,updated_at:at},id:l.id,h})});
+    L.forEach(l=>{const d={...parentData(l,ins[l.id]),photo:pics[l.id]||""},h=strHash(JSON.stringify(d));if(seen[l.id]===h&&!(force&&force.includes(l.id)))return;rows.push({r:{learner_id:l.id,data:{...d,at},updated_by:ME.id,updated_at:at},id:l.id,h})});
     // Children whose learning levels changed since the last summary: their parents get "New learning results".
     // (Not the first summary, and not attendance: only new or changed levels.)
     const changed=[];
@@ -3175,7 +3202,7 @@ async function parentSync(){
       await run(sb.from("parent_snapshots").upsert(part.map(x=>x.r),{onConflict:"learner_id"}));part.forEach(x=>{seen[x.id]=x.h})}
     if(rows.length)try{localStorage.setItem(key,JSON.stringify(seen))}catch(e){}
     if(changed.length)parentApi({action:"notify_learning",learner_ids:changed}).catch(e=>console.warn("Learning notifications:",e&&e.message));
-  }finally{PSYNC_BUSY=false}
+  }finally{PSYNC_BUSY=false;if(PSYNC_AGAIN){PSYNC_AGAIN=false;parentSyncSoon()}}
 }
 async function parentApi(body){
   const {data}=await sb.auth.getSession();
@@ -3392,7 +3419,8 @@ function pmView(){
      <button class="primary" id="pm_all" ${withNum.length&&!noText?"":"disabled"}>SMS to all ${withNum.length} parent${withNum.length===1?"":"s"}</button>
      <span class="muted" style="margin-left:8px">One message with every number filled in. Some phones only take the first number: then use the SMS buttons below one by one.</span>`;
   }else if(app){
-    h+=`<p class="muted" style="margin:0">Parents can see their own child's attendance and learning on a simple page, with no password. Press <b>Make invite link</b>, then <b>Send by WhatsApp</b>: WhatsApp opens on your phone with the link ready. The parent types the last 4 digits of their phone number once and then stays signed in. Each link works once, for 14 days. Parents never see support tiers, needs, health or notes.</p>`;
+    h+=`<p class="muted" style="margin:0">Parents get the <b>Matan Parents</b> app: school news and their own child's attendance and learning. Press <b>Make invite link</b>, then <b>Send by WhatsApp</b>: WhatsApp opens on your phone with the link ready. The parent types the last 4 digits of their phone number and chooses a 4-number PIN; after that they sign in with phone number and PIN. Each link works once, for 14 days. Parents never see support tiers, needs, health or notes.</p>
+     ${PSYNC_ERR?`<p class="note watch" style="margin:8px 0 0">The children's pages for the parent app could not be updated: ${esc(PSYNC_ERR)}. Parents may see old information or "Nothing to show yet". Check the internet and refresh this page.</p>`:""}`;
   }else{
     h+=`<p class="muted" style="margin:0">Built from each child's latest end-of-term exam (or this term's scores so far) and attendance: the level in each learning area, what they do best, and one thing to try at home. Open a child below to read their message first.</p>`;
   }
@@ -3409,7 +3437,7 @@ function pmView(){
       const rm=lk&&(isAdmin()||TEACHID[l.cls]===ME.id)?`<button class="ghost" data-parm="${l.id}">Remove access</button>`:"";
       return `<div class="areaRow pm-row"><span style="display:flex;gap:10px;align-items:center;min-width:220px;flex:1">${av(l,36)}<span><b>${esc(l.name)}</b><br><span class="muted">${esc(l.guardian||"No guardian recorded")}${l.phone?" · "+esc(l.phone):""}</span></span></span>
        <span>${st}</span><span class="pm-btns">${btns}${rm}</span>
-       ${!num?`<span class="muted" style="flex-basis:100%">No usable phone number for this guardian. Add it on the learner's page.</span>`:""}
+       ${!num?`<span class="muted" style="flex-basis:100%">No usable phone number for this guardian. Add it on the learner's page (Edit guardian).</span>`:""}
        ${mine?`<span class="muted" style="flex-basis:100%">Link ready for ${esc(mine.guardian||"the guardian")}, works until ${esc(fmtDate(mine.expires_at))}. Send it only to this parent.</span>`:""}</div>`;
     }
     const done=ch=>PM.sent[PM.kind+"|"+l.id+"|"+ch];
@@ -3420,7 +3448,7 @@ function pmView(){
      <span>${last}</span>
      <span class="pm-btns"><button class="${done("whatsapp")?"ghost":"primary"}" data-pmwa="${l.id}" ${off?"disabled":""}>${done("whatsapp")?"&#10003; WhatsApp opened":"WhatsApp"}</button>
      <button class="ghost" data-pmsms="${l.id}" ${off?"disabled":""}>${done("sms")?"&#10003; SMS opened":`SMS (${smsParts(short)})`}</button></span>
-     ${!num?`<span class="muted" style="flex-basis:100%">No usable phone number for this guardian. Add it on the learner's page.</span>`:""}
+     ${!num?`<span class="muted" style="flex-basis:100%">No usable phone number for this guardian. Add it on the learner's page (Edit guardian).</span>`:""}
      ${notice?"":`<details style="flex-basis:100%"><summary class="muted">Read ${esc(fn)}'s message</summary><pre class="pm-prev">${esc(full)}</pre><p class="muted" style="margin:4px 0">SMS version: "${esc(short)}"</p></details>`}</div>`}).join("");
   h+=app?`<p class="muted" style="margin-bottom:0">A new link stops the old one. <b>Remove access</b> signs the parent out of this child's page at once (for example if a phone is lost); send a new link afterwards.</p></div>`:`<p class="muted" style="margin-bottom:0">A tick is saved when you open WhatsApp or SMS, so the director can see which families were reached. If you did not press send on the phone, open it again.</p></div>`;
   return h;
@@ -3500,7 +3528,7 @@ function bindPm(){
     try{await run(sb.from("school_posts").update({removed_at:new Date().toISOString()}).eq("id",p.id));await loadPosts(c);rr()}catch(e){fail(e)}});
   document.querySelectorAll("[data-pamk]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.pamk);if(!l||PM.busy)return;
     PM.busy=l.id;rr();
-    try{PM.inv[l.id]=await parentApi({action:"invite",learner_id:l.id});PM.sent["app|"+l.id]=false;PM.invs[l.id]={created_at:new Date().toISOString(),used_at:null,expires_at:PM.inv[l.id].expires_at}}catch(e){fail(e)}
+    try{await parentSync([l.id]);PSYNC_ERR="";PM.inv[l.id]=await parentApi({action:"invite",learner_id:l.id});PM.sent["app|"+l.id]=false;PM.invs[l.id]={created_at:new Date().toISOString(),used_at:null,expires_at:PM.inv[l.id].expires_at}}catch(e){fail(e)}
     PM.busy="";rr()});
   document.querySelectorAll("[data-pawa]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.pawa),iv=l&&PM.inv[l.id];if(!iv)return;
     openOut(`https://wa.me/${iv.phone||waNumber(l.phone)}?text=${encodeURIComponent(inviteText(l,iv.link))}`);
