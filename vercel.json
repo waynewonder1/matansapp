@@ -28,7 +28,10 @@
    "maxDuration": 60
   },
   "api/keepalive.js": {
-   "maxDuration": 10
+   "maxDuration": 30
+  },
+  "api/parent.js": {
+   "maxDuration": 15
   }
  },
  "headers": [
@@ -61,7 +64,7 @@
  "crons": [
   {
    "path": "/api/keepalive",
-   "schedule": "0 4 * * *"
+   "schedule": "0 15 * * *"
   }
  ]
 }

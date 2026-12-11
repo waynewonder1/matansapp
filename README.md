@@ -15,7 +15,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Set up
 
-1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 17 are the newest). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead: it already holds migrations up to 17, so afterwards run only migration 18 and newer. Moving to the school's own accounts: see `docs/hosting-move.md`. Skip any you already ran.
+1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 18 are the newest; 18 adds the parent page). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead: it already holds migrations up to 17, so afterwards run only migration 18 and newer. Moving to the school's own accounts: see `docs/hosting-move.md`. Skip any you already ran.
 2. **Secrets.** In Vercel, open your project, then Settings, then Environment Variables. Add these for Production and Preview:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
@@ -73,6 +73,28 @@ The Parents page sends every parent in a class either a personal **term update**
 - Each tap is saved in `parent_messages`, so the page shows when each family was last messaged.
 - Messages never mention support tiers, needs or health.
 - Teachers see only their own class.
+
+## Parent app (parent.html, "Matan Parents")
+
+School-to-parent communication and each child's progress. Needs migration 18, and `PARENT_PIN_SECRET` in Vercel.
+- **Signing in (like Zeraki):** the first time, the parent opens a one-time **WhatsApp invite link**, types the last 4 digits of their phone number and chooses a **4-number PIN**. After that: phone number + PIN. The phone stays signed in.
+  - Invites: Parents page > **Invite parents** > **Make invite link** > **Send by WhatsApp**. A link works once, for 14 days, and stops after 5 wrong tries. A new link stops the old one.
+  - **Forgot PIN:** send a new invite link; the parent chooses a new PIN.
+  - 5 wrong PINs in a row lock that phone number for 15 minutes. Easy PINs (1111, 1234 ...) are refused.
+  - The PIN is never stored. The real password is made from the phone number, the PIN and `PARENT_PIN_SECRET` (any long random text, set once in Vercel and never changed: changing it means every parent must set a new PIN).
+  - One login per phone number: a parent with two children sees both.
+- **News:** Parents page > **News (parent app)**. Teachers post to their own class; the director and senior teacher to any class or the whole school. Ready-made starts: things to bring, swimming, check results, school closing, parents' meeting. A post can need action: parents press **Done**, and staff see who has seen it and who is done.
+- **The parent's home page:** "Welcome back, Mama Amani", a small dashboard per child (today, attendance, learning areas going well, things to do, one line on how the child is doing), "things the school needs from you", news, and each child's learning: the level in each learning area (in words), what they do best, a tip for home, the teacher-checked AI summary, and the last 10 school days. Never support tiers, needs, health, teacher notes or other children.
+- **Kept up to date by itself:** whenever staff open the app or take the register, the app saves a small summary per child (`parent_snapshots`). Parents can read nothing else: every other table needs a staff login.
+- **Remove access** (Invite parents) cuts a parent off at once, for example when a phone is lost.
+- Server part: `api/parent.js`. Demo: open `parent.html?demo`.
+- **Notifications** (free, Web Push, `api/_push.js`): the parent presses **Turn on notifications** once. Their phone then gets a message when a post goes up, when their child's learning levels change (at most once a day per child), and at **6 pm** if there is news they have not opened (last 7 days) or something not done. On an iPhone, the parent must first add Matan Parents to the Home Screen (the app explains how). Messages are encrypted for the phone. The 6 pm reminder runs in the daily keep-awake job and needs `CRON_SECRET` in Vercel (so nobody else can trigger it).
+- **Photos** (Parents page > **Photos**): only for children whose guardian signed the photo consent (recorded as `learner_consents` kind `media`; staff record it, only the director can withdraw it, which deletes the child's photo at once).
+  - **Child's photo:** shown on the parent's dashboard. Shrunk to 640 px on the phone first, which also removes the hidden location details.
+  - **Activity photos:** up to 6 per news post (shrunk to 1600 px). Before posting, the teacher ticks that only children with photo consent can be seen; the app lists the children without it.
+  - Photos are in a **private** store (`parent-photos`); the app shows them with links that stop working after 1 hour. A parent sees only their own child's photo and the posts for their class or the whole school.
+  - **Parent's app:** "This week at Matan" (days in school, activities, photo strip), and a **📸 Photos** gallery grouped by month with a full-screen viewer.
+- **Friday recap:** the 6 pm job on Fridays sends every parent with notifications "Amani's week at Matan" (days in school, activities, photos, anything not done). On the last Friday of the month it adds "The December album has N photos".
 
 ## Staff sign-in with a QR code
 
@@ -176,5 +198,5 @@ No child's or guardian's name, phone number, email or ID number is sent to the A
 Run the five read-only queries in `SQL/backup/` in the SQL Editor, download each result as CSV, then run
 `python -I SQL/backup/make-rebuild.py tables.csv keys.csv code.csv security.csv data.csv` to refresh `SQL/0-rebuild-from-empty.sql`.
 
-**Keeping the free database awake.** Supabase's free plan pauses a project after 7 days without use (for example over the holidays). Vercel calls `api/keepalive.js` once a day at 07:00 Kenya time (`crons` in `vercel.json`); it asks the database one small question with the public key and returns no data. Optional: add `CRON_SECRET` (any long random text) in Vercel so only the daily run can call it. To check it: Vercel > the project > Settings > Cron Jobs.
+**Keeping the free database awake.** Supabase's free plan pauses a project after 7 days without use (for example over the holidays). Vercel calls `api/keepalive.js` once a day at 18:00 Kenya time (`crons` in `vercel.json`); it asks the database one small question with the public key and returns no data. The same run sends parents the 6 pm reminder. Add `CRON_SECRET` (any long random text) in Vercel: only the daily run can then call it, and without it there are no reminders. To check it: Vercel > the project > Settings > Cron Jobs.
 It holds the structure, security rules and question bank, not learner records. Do this after every new migration.

@@ -28,6 +28,8 @@
 | Learning records | Scores, teacher comments, attendance, curriculum covered, report card comments | Personal data of a child |
 | Support and health | Need types (e.g. visual, hearing), accommodations, support goals, support tier, **doctor's report text**, health note | **Sensitive personal data: health** (DPA s.44 to s.46) |
 | Consents | Which consents a guardian gave, and when | Personal data |
+| Parent app (migration 18, 11 Dec 2026) | A login per guardian phone number (phone + 4-number PIN; the PIN is never stored), which children it may see, school news posts and who saw them, one-time invite links (only a hash is kept), and a short summary per child: first name, class, attendance, the level per learning area, a home tip, the teacher-checked AI summary for parents | Personal data of a child. A parent sees only their own child; no tiers, needs, health or notes |
+| Photos in the parent app (migration 18, 11 Dec 2026) | A photo of each child whose guardian signed the photo consent, and activity photos in news posts. Kept in a private store; shown through links that expire after 1 hour. Shrunk on the phone, which removes location and device details. | Personal data of a child (image). Only with photo consent (`media`); withdrawing it deletes the child's photo. Teachers must tick that only children with consent can be seen before posting. Photos never go to the AI. |
 | Staff | Names, roles, phone numbers, staff attendance with sign-in and sign-out times (QR sign-in, added 29 Nov 2026: no location or photo is recorded) | Personal data |
 
 ## 3. Where the data goes
@@ -36,6 +38,7 @@
 |---|---|---|---|
 | Supabase | The database and staff logins | EU (Ireland, eu-west-1) | Everything above |
 | Vercel | Hosts the website and the small server functions | Website worldwide; functions in the USA by default | Passes data between the browser, Supabase and Gemini; stores nothing |
+| Phone notification services (Google, Apple, Mozilla) | Deliver Matan Parents notifications to parents who turned them on | Their servers (outside Kenya) | Only an encrypted message (a post title and start, or "New learning results for Amani"); they cannot read it. The phone shows it, including on the lock screen. |
 | Google Gemini | Drafts goals, questions, notes, summaries and support-tier suggestions | Google's servers (outside Kenya) | Only what is listed in section 4 |
 | GitHub | Stores the app's code | USA | **No children's data** (code, database structure, question bank only) |
 
@@ -133,6 +136,8 @@ Supabase's **free plan keeps no backups** at all. Before this update, a damaged 
 | A11 | **Two-step login (2FA)** on the Supabase, Vercel, GitHub and school email accounts: whoever gets into these gets everything. | Director / developer | High |
 | A12 | **Supabase settings:** run Advisors, Security Advisor and fix what it flags; under Authentication, turn off "Allow new users to sign up" (staff are added from the Staff page, which still works). | Developer | High |
 | A13 | **AI spending limit** on the Gemini or OpenAI account, so misuse of a staff login cannot run up the bill. A per-person daily limit in the app can follow after launch. | Director / developer | Medium |
+| A15 | **Parent page:** tell guardians in the privacy notice that the parent page exists and what it shows. Use **Remove access** at once when a guardian reports a lost phone or a change of custody, and before inviting a new guardian for a child. | Director | Medium |
+| A16 | **Photos:** keep the signed photo consent forms at the school. Tell guardians that photos are shown only to parents in the same class (or the whole school for school-wide posts) and ask them not to share them. When a guardian withdraws consent, also remove older posts where the child can be seen. | Director | Medium |
 | A14 | **After launch:** serve the Supabase and QR libraries from the app itself (or with integrity checks) instead of outside sites. | Developer | Low |
 
 ## 9. Questions for the advisor

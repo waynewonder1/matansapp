@@ -1,0 +1,265 @@
+-- Migration 18: the parent app (11 Dec 2026).
+-- Run once in the Supabase SQL Editor. Safe to run again.
+--
+-- Parents get their own app (parent.html, "Matan Parents"). The first time, they open a one-time WhatsApp invite link
+-- from the school, type the last 4 digits of their phone number and choose a 4-digit PIN. After that they sign in
+-- with their phone number and PIN, like Zeraki. They see school news and their own child's attendance and learning.
+--
+-- What a parent can read: ONLY the summary of their own child (parent_snapshots), and their own links.
+-- Every other table stays staff-only: all existing rules already need a staff record, and parents have none.
+--
+-- 1. parent_snapshots: one small summary per child (first name, class, attendance, the level in each learning area,
+--    one tip for home, and the teacher-checked AI summary for parents). The staff app writes it by itself whenever
+--    staff open the app, from the same figures as the report card. No support tiers, needs, health or teacher notes.
+-- 2. parent_links: which parent login may see which child. The director (or the class teacher) can remove a link.
+-- 3. parent_invites: the one-time links. Only a hash of each link is stored. A link works once, for 14 days,
+--    and stops after 5 wrong tries. Only the server (api/parent.js) reads or writes this table.
+-- 4. parent_accounts: one parent login per phone number, so a parent with two children has one login. Server only.
+--    It also counts wrong PINs: 5 wrong in a row lock the phone number for 15 minutes.
+-- 5. school_posts: news from the school (a class, or the whole school), for example "Swimming tomorrow: bring a towel".
+--    A post can need action from parents: they press Done. Teachers post to their own class; the director and the
+--    senior teacher to any class or the whole school. Parents see posts for their children's classes and the school.
+-- 6. post_reads: which parent saw a post, and pressed Done. Staff see these to know who still needs reminding.
+-- 7. push_subscriptions: the phones where a parent turned on notifications (new posts, new learning results, and a
+--    6 pm reminder for anything not seen or not done). Each parent sees and changes only their own.
+--    The messages are encrypted for the phone, so the phone companies' delivery services cannot read them.
+-- 8. Photos, in a PRIVATE storage bucket "parent-photos" (never public; each picture is opened with a link that
+--    expires after an hour). Only children whose guardian gave PHOTO consent (learner_consents kind "media") may have
+--    a photo or appear in activity photos. child_photos: each child's own photo (kids/<child>.jpg).
+--    school_posts.photos: activity photos added to a post (posts/<post>/<n>.jpg). A parent can open only their own
+--    children's photos and the photos of posts they can see. Pictures are made small on the phone before upload.
+
+-- 1. parent accounts (server only: no rules, so nobody signed in can read it)
+create table if not exists public.parent_accounts (
+  phone text primary key,                      -- 2547XXXXXXXX
+  user_id uuid not null unique references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.parent_accounts enable row level security;
+alter table public.parent_accounts add column if not exists pin_set boolean not null default false;
+alter table public.parent_accounts add column if not exists failed integer not null default 0;
+alter table public.parent_accounts add column if not exists locked_until timestamptz;
+
+-- 2. which parent sees which child
+create table if not exists public.parent_links (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  learner_id uuid not null references public.learners(id) on delete cascade,
+  guardian_id uuid references public.guardians(id) on delete set null,
+  created_by uuid references public.staff(id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (user_id, learner_id)
+);
+alter table public.parent_links add column if not exists greeting text not null default '';   -- "Mama Amani", for "Welcome back"
+create index if not exists parent_links_learner_idx on public.parent_links(learner_id);
+create index if not exists parent_links_guardian_idx on public.parent_links(guardian_id);
+create index if not exists parent_links_created_by_idx on public.parent_links(created_by);
+alter table public.parent_links enable row level security;
+
+-- 3. one-time invite links (server only for writing)
+create table if not exists public.parent_invites (
+  id uuid primary key default gen_random_uuid(),
+  token_hash text not null unique,
+  guardian_id uuid not null references public.guardians(id) on delete cascade,
+  learner_id uuid not null references public.learners(id) on delete cascade,
+  created_by uuid not null references public.staff(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  tries integer not null default 0
+);
+create index if not exists parent_invites_guardian_idx on public.parent_invites(guardian_id);
+create index if not exists parent_invites_learner_idx on public.parent_invites(learner_id);
+create index if not exists parent_invites_created_by_idx on public.parent_invites(created_by);
+alter table public.parent_invites enable row level security;
+
+-- 4. the summary parents read
+create table if not exists public.parent_snapshots (
+  learner_id uuid primary key references public.learners(id) on delete cascade,
+  data jsonb not null,
+  updated_by uuid references public.staff(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+alter table public.parent_snapshots add column if not exists notified_at timestamptz;   -- at most one "new results" message a day
+create index if not exists parent_snapshots_updated_by_idx on public.parent_snapshots(updated_by);
+alter table public.parent_snapshots enable row level security;
+
+-- The children the signed-in parent may see: only linked children who are still at the school.
+create or replace function public.matan_parent_learner_ids()
+returns setof uuid language sql stable security definer set search_path = public as $$
+  select pl.learner_id from parent_links pl join learners l on l.id = pl.learner_id
+  where pl.user_id = auth.uid() and l.active;
+$$;
+revoke all on function public.matan_parent_learner_ids() from public, anon;
+grant execute on function public.matan_parent_learner_ids() to authenticated, service_role;
+
+-- rules: parent_links
+drop policy if exists parent_links_read on public.parent_links;
+create policy parent_links_read on public.parent_links for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids()));
+drop policy if exists parent_links_remove on public.parent_links;
+create policy parent_links_remove on public.parent_links for delete to authenticated
+  using ((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids()));
+
+-- rules: parent_invites (staff can see when a child's parent was invited; nobody writes except the server)
+drop policy if exists parent_invites_read on public.parent_invites;
+create policy parent_invites_read on public.parent_invites for select to authenticated
+  using ((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids()));
+
+-- rules: parent_snapshots
+drop policy if exists parent_snapshots_read on public.parent_snapshots;
+create policy parent_snapshots_read on public.parent_snapshots for select to authenticated
+  using ((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids())
+         or learner_id in (select public.matan_parent_learner_ids()));
+drop policy if exists parent_snapshots_add on public.parent_snapshots;
+create policy parent_snapshots_add on public.parent_snapshots for insert to authenticated
+  with check (((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids())) and updated_by = (select auth.uid()));
+drop policy if exists parent_snapshots_change on public.parent_snapshots;
+create policy parent_snapshots_change on public.parent_snapshots for update to authenticated
+  using ((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids()))
+  with check (((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids())) and updated_by = (select auth.uid()));
+
+-- 5. school news
+create table if not exists public.school_posts (
+  id uuid primary key default gen_random_uuid(),
+  class_id integer references public.classes(id) on delete cascade,   -- empty = the whole school
+  audience text not null default '',                                  -- "PP1" or "Whole school", for the parent app
+  title text not null check (char_length(title) between 1 and 120),
+  body text not null default '' check (char_length(body) <= 2000),
+  needs_action boolean not null default false,
+  due_on date,
+  author text not null default '',                                    -- the staff member's name when posted
+  created_by uuid not null references public.staff(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  removed_at timestamptz
+);
+create index if not exists school_posts_class_idx on public.school_posts(class_id);
+create index if not exists school_posts_created_by_idx on public.school_posts(created_by);
+create index if not exists school_posts_created_at_idx on public.school_posts(created_at desc);
+alter table public.school_posts enable row level security;
+
+-- 6. who saw a post, and who pressed Done
+create table if not exists public.post_reads (
+  post_id uuid not null references public.school_posts(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  seen_at timestamptz not null default now(),
+  done_at timestamptz,
+  primary key (post_id, user_id)
+);
+create index if not exists post_reads_user_idx on public.post_reads(user_id);
+alter table public.post_reads enable row level security;
+
+-- The classes of the signed-in parent's children (still at the school).
+create or replace function public.matan_parent_class_ids()
+returns setof integer language sql stable security definer set search_path = public as $$
+  select distinct l.class_id from parent_links pl join learners l on l.id = pl.learner_id
+  where pl.user_id = auth.uid() and l.active;
+$$;
+revoke all on function public.matan_parent_class_ids() from public, anon;
+grant execute on function public.matan_parent_class_ids() to authenticated, service_role;
+
+-- rules: school_posts. Staff read all news; parents read live news for their children's classes and the whole school.
+drop policy if exists school_posts_read on public.school_posts;
+create policy school_posts_read on public.school_posts for select to authenticated
+  using ((select public.matan_is_staff())
+         or (removed_at is null and (class_id in (select public.matan_parent_class_ids())
+             or (class_id is null and exists (select 1 from public.matan_parent_class_ids())))));
+drop policy if exists school_posts_add on public.school_posts;
+create policy school_posts_add on public.school_posts for insert to authenticated
+  with check (created_by = (select auth.uid()) and removed_at is null and (
+    (select public.matan_is_admin())
+    or (class_id is not null and class_id in (select c.id from public.classes c where c.teacher_id = (select auth.uid())))));
+drop policy if exists school_posts_change on public.school_posts;
+create policy school_posts_change on public.school_posts for update to authenticated
+  using (created_by = (select auth.uid()) or (select public.matan_is_admin()))
+  with check (created_by = (select auth.uid()) or (select public.matan_is_admin()));
+
+-- rules: post_reads. A parent writes only their own; staff read them.
+drop policy if exists post_reads_read on public.post_reads;
+create policy post_reads_read on public.post_reads for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.matan_is_staff()));
+drop policy if exists post_reads_add on public.post_reads;
+create policy post_reads_add on public.post_reads for insert to authenticated
+  with check (user_id = (select auth.uid()) and exists (select 1 from public.school_posts p where p.id = post_id));
+drop policy if exists post_reads_change on public.post_reads;
+create policy post_reads_change on public.post_reads for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+-- 7. phones with notifications turned on
+create table if not exists public.push_subscriptions (
+  endpoint text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  p256dh text not null,
+  auth text not null,
+  ua text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_user_idx on public.push_subscriptions(user_id);
+alter table public.push_subscriptions enable row level security;
+drop policy if exists push_own_read on public.push_subscriptions;
+create policy push_own_read on public.push_subscriptions for select to authenticated using (user_id = (select auth.uid()));
+drop policy if exists push_own_add on public.push_subscriptions;
+create policy push_own_add on public.push_subscriptions for insert to authenticated with check (user_id = (select auth.uid()));
+drop policy if exists push_own_change on public.push_subscriptions;
+create policy push_own_change on public.push_subscriptions for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+drop policy if exists push_own_remove on public.push_subscriptions;
+create policy push_own_remove on public.push_subscriptions for delete to authenticated using (user_id = (select auth.uid()));
+
+-- 8. photos
+alter table public.school_posts add column if not exists photos text[] not null default '{}';
+create table if not exists public.child_photos (
+  learner_id uuid primary key references public.learners(id) on delete cascade,
+  path text not null,
+  updated_by uuid references public.staff(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+create index if not exists child_photos_updated_by_idx on public.child_photos(updated_by);
+alter table public.child_photos enable row level security;
+drop policy if exists child_photos_read on public.child_photos;
+create policy child_photos_read on public.child_photos for select to authenticated
+  using ((select public.matan_is_admin()) or learner_id in (select public.matan_my_learner_ids()));
+drop policy if exists child_photos_write on public.child_photos;
+create policy child_photos_write on public.child_photos for all to authenticated
+  using (public.matan_can_edit_learner(learner_id)) with check (public.matan_can_edit_learner(learner_id));
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('parent-photos', 'parent-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists matan_photos_staff_read on storage.objects;
+create policy matan_photos_staff_read on storage.objects for select to authenticated
+  using (bucket_id = 'parent-photos' and (select public.matan_is_staff()));
+drop policy if exists matan_photos_staff_add on storage.objects;
+create policy matan_photos_staff_add on storage.objects for insert to authenticated
+  with check (bucket_id = 'parent-photos' and (select public.matan_is_staff()));
+drop policy if exists matan_photos_staff_change on storage.objects;
+create policy matan_photos_staff_change on storage.objects for update to authenticated
+  using (bucket_id = 'parent-photos' and (select public.matan_is_staff()))
+  with check (bucket_id = 'parent-photos' and (select public.matan_is_staff()));
+drop policy if exists matan_photos_staff_remove on storage.objects;
+create policy matan_photos_staff_remove on storage.objects for delete to authenticated
+  using (bucket_id = 'parent-photos' and (select public.matan_is_staff()));
+-- Parents: their own children's photos, and the photos of posts they can see (the posts' own rules decide).
+drop policy if exists matan_photos_parent_read on storage.objects;
+create policy matan_photos_parent_read on storage.objects for select to authenticated
+  using (bucket_id = 'parent-photos' and (
+    ((storage.foldername(name))[1] = 'kids'
+       and split_part(storage.filename(name), '.', 1) in (select x::text from public.matan_parent_learner_ids() x))
+    or ((storage.foldername(name))[1] = 'posts'
+       and exists (select 1 from public.school_posts p where p.id::text = (storage.foldername(name))[2]))));
+
+-- Visitors who are not signed in get nothing from these tables.
+revoke all on public.parent_accounts, public.parent_links, public.parent_invites, public.parent_snapshots,
+  public.school_posts, public.post_reads, public.push_subscriptions, public.child_photos from anon;
+
+-- Checks: all seven should say true.
+select
+  to_regclass('public.parent_snapshots') is not null as snapshots,
+  to_regclass('public.parent_links') is not null as links,
+  to_regclass('public.school_posts') is not null as posts,
+  to_regclass('public.post_reads') is not null as reads,
+  to_regclass('public.push_subscriptions') is not null as notifications,
+  exists (select 1 from storage.buckets where id = 'parent-photos' and not public) as photos,
+  (select bool_and(relrowsecurity) from pg_class where oid in ('public.parent_accounts'::regclass, 'public.parent_links'::regclass,
+     'public.parent_invites'::regclass, 'public.parent_snapshots'::regclass, 'public.school_posts'::regclass,
+     'public.post_reads'::regclass, 'public.push_subscriptions'::regclass, 'public.child_photos'::regclass)) as rules_on;

@@ -20,12 +20,13 @@
   const newId = () => (crypto && crypto.randomUUID ? crypto.randomUUID() : uid());
 
   /* ---------------- the made-up school ---------------- */
-  const T = {};
+  const T = {}, PICS = {};
   for (const k of ["classes", "learning_areas", "terms", "competencies", "question_variants", "curriculum_items"]) T[k] = clone(REF[k] || []);
   for (const k of ["staff", "learners", "guardians", "assessment_records", "teacher_notes", "attendance", "ai_insights", "parent_messages", "follow_up_actions",
     "score_reviews", "learner_consents", "learner_support_profiles", "learner_health_notes", "learner_needs", "learner_accommodations", "learner_goals",
     "goal_progress", "learner_questions", "learner_question_records", "staff_attendance", "learner_tiers", "learner_reports", "curriculum_coverage",
-    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log", "matan_secrets", "exams", "exam_items"]) T[k] = [];
+    "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log", "matan_secrets", "exams", "exam_items",
+    "parent_snapshots", "parent_links", "parent_invites", "school_posts", "post_reads", "push_subscriptions", "child_photos"]) T[k] = [];
   T.matan_secrets.push({ key: "clock_secret", value: "demo-clock-secret" });
 
   const STAFF = {
@@ -211,7 +212,7 @@
     learner_health_notes: { updated_at: "now" }, teacher_notes: { created_at: "now" }, parent_messages: { sent_at: "now" }, ai_insights: { generated_at: "now" },
     score_reviews: { reviewed_at: "now" }, goal_progress: { entered_at: "now" }, learner_question_records: { support_code: "R0", entered_at: "now" },
     check_records: { entered_at: "now" }, staff_attendance: { created_at: "now" },
-    exams: { status: "draft", created_at: "now", updated_at: "now" }, exam_items: { sort: 0, prompt: "", source: "teacher" },
+    exams: { status: "draft", created_at: "now", updated_at: "now" }, school_posts: { created_at: "now", removed_at: null, due_on: null, body: "", photos: [] }, child_photos: { updated_at: "now" }, post_reads: { seen_at: "now", done_at: null }, exam_items: { sort: 0, prompt: "", source: "teacher" },
   };
   function withDefaults(t, row) {
     const r = Object.assign({}, row), d = DEF[t] || {};
@@ -369,7 +370,14 @@
       T.erasure_log.push({ id: T.erasure_log.length + 1, erased_at: iso(new Date()), erased_by: demo.user, class_name: cls, joined_on: l.joined_on, left_on: l.left_on, reason: a.p_reason, records_deleted: counts });
       return { data: counts, error: null };
     },
-    storage: { from: () => ({ createSignedUrl: async () => ({ data: null, error: { message: "The curriculum PDFs are not part of the demo." } }) }) },
+    // Photos stay in this browser tab only (made-up storage); the curriculum PDFs are not part of the demo.
+    storage: { from: (bucket) => bucket !== "parent-photos"
+      ? { createSignedUrl: async () => ({ data: null, error: { message: "The curriculum PDFs are not part of the demo." } }) }
+      : {
+        upload: async (path, blob) => { PICS[path] = URL.createObjectURL(blob); return { data: { path }, error: null }; },
+        remove: async (paths) => { paths.forEach((x) => delete PICS[x]); return { data: [], error: null }; },
+        createSignedUrls: async (paths) => ({ data: paths.map((x) => ({ path: x, signedUrl: PICS[x] || null })), error: null }),
+      } },
   };
   const DOM = ["Language", "Maths", "Environment", "Creative", "Christian RE"];
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -443,6 +451,18 @@
         return reply(200, { password: b.password || "demo-pass-5678" });
       }
       return reply(400, { error: "Unknown action." });
+    },
+    // the parent page: the demo makes a link to the demo parent page; nothing is sent to anyone
+    parent(b) {
+      if (b.action === "notify_post") { const p = T.school_posts.find((x) => x.id === b.post_id); const fam = new Set(T.parent_links.filter((l) => !p || p.class_id == null || (T.learners.find((k) => k.id === l.learner_id) || {}).class_id === p.class_id).map((l) => l.user_id)).size; return reply(200, { families: fam, phones: 0 }); }
+      if (b.action === "notify_learning") return reply(200, { phones: 0 });
+      if (b.action === "vapid") return reply(200, { key: "demo" });
+      if (b.action !== "invite") return reply(400, { error: "Unknown action." });
+      const g = T.guardians.find((x) => x.learner_id === b.learner_id);
+      if (!g || !g.phone) return reply(400, { error: "The guardian has no usable phone number. Add it on the learner's page first." });
+      const expires = new Date(Date.now() + 14 * 864e5).toISOString();
+      T.parent_invites.push({ id: uid(), token_hash: "demo", guardian_id: g.id, learner_id: b.learner_id, created_by: STAFF.head.id, created_at: new Date().toISOString(), expires_at: expires, used_at: null, tries: 0 });
+      return reply(200, { link: location.origin + location.pathname.replace(/[^/]*$/, "") + "parent.html?demo#i=DEMOdemoDEMOdemoDEMOdemo", phone: "254" + String(g.phone).replace(/\D/g, "").slice(1), guardian: g.name, expires_at: expires });
     },
   };
   // Every call to the app's own services is answered here. Nothing leaves this browser tab.

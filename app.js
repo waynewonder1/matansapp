@@ -44,7 +44,7 @@ const ACCS=["Large print","Pre-Braille or Braille materials","Kenyan Sign Langua
 const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Communication and social skills","Daily living skills","Sensory-motor skills","Orientation and mobility","Pre-numeracy and pre-literacy"];
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
-let SUP_OK=true,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
+let SUP_OK=true,PAR_OK=false,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
 let PRIV_OK=false,RET=null,BKLAST=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false,ADAPT_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
@@ -166,7 +166,7 @@ async function loadInsight(l){
 // the app slow to open on phones). A check passes only if all its reads work; a missing migration makes it fail.
 async function probeSupport(){
   const ok=(...qs)=>Promise.all(qs.map(q=>run(q))).then(()=>true,()=>false),one=t=>sb.from(t);
-  const [sup,atx,priv,clock,exam,adapt,ai,month,chk,cov]=await Promise.all([
+  const [sup,atx,priv,clock,exam,adapt,ai,month,chk,cov,par]=await Promise.all([
     ok(one("learner_goals").select("id").limit(1),one("assessment_records").select("adapted").limit(1)),
     ok(one("attendance").select("late,reason").limit(1),one("staff_attendance").select("id").limit(1)),
     Promise.all([run(one("learners").select("left_on").limit(1)),run(one("matan_settings").select("key,value"))]).then(r=>r[1],()=>null),
@@ -176,8 +176,9 @@ async function probeSupport(){
     ok(one("learner_questions").select("id").limit(1),one("learner_goals").select("source").limit(1)),
     ok(one("learner_tiers").select("learner_id").limit(1),one("learner_reports").select("learner_id").limit(1),one("learner_questions").select("month,sub_strand").limit(1),one("learner_goals").select("month").limit(1)),
     ok(one("check_records").select("id").limit(1),one("assessment_notes").select("id").limit(1),one("report_comments").select("term_id").limit(1)),
-    ok(one("curriculum_items").select("id").limit(1),one("curriculum_coverage").select("id").limit(1))]);
-  SUP_OK=sup;ATX_OK=atx;CLOCK_OK=clock;EXAM_OK=exam;ADAPT_OK=exam&&adapt;AI_OK=sup&&ai;TIER_OK=MONTH_OK=AI_OK&&month;CHK_OK=chk;COV_OK=cov;
+    ok(one("curriculum_items").select("id").limit(1),one("curriculum_coverage").select("id").limit(1)),
+    ok(one("parent_snapshots").select("learner_id").limit(1),one("parent_links").select("learner_id").limit(1))]);
+  PAR_OK=par;SUP_OK=sup;ATX_OK=atx;CLOCK_OK=clock;EXAM_OK=exam;ADAPT_OK=exam&&adapt;AI_OK=sup&&ai;TIER_OK=MONTH_OK=AI_OK&&month;CHK_OK=chk;COV_OK=cov;
   PRIV_OK=!!priv;RET=null;BKLAST=null;
   if(priv){const r=priv.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
     const la=priv.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30";
@@ -215,10 +216,14 @@ async function loadAll(){
     loadAttendance(),
     loadSupportAll()]);
   await loadScores();   // needs the questions and the exam list (for scores still waiting to upload)
+  parentSyncSoon();
 }
 async function loadAttendance(){
-  const att=await fetchAll("attendance","learner_id,present","learner_id"),cnt={};
-  att.forEach(a=>{const c=cnt[a.learner_id]=cnt[a.learner_id]||{p:0,n:0};c.n++;if(a.present)c.p++});
+  const att=await fetchAll("attendance","learner_id,present"+(PAR_OK?",day"+(ATX_OK?",late":""):""),"learner_id"),cnt={},days={};
+  att.forEach(a=>{const c=cnt[a.learner_id]=cnt[a.learner_id]||{p:0,n:0};c.n++;if(a.present)c.p++;
+    if(a.day)(days[a.learner_id]=days[a.learner_id]||[]).push({d:a.day,p:!!a.present,lt:!!a.late})});
+  L.forEach(l=>{l.days=(days[l.id]||[]).sort((a,b)=>a.d<b.d?1:-1).slice(0,10)});
+  parentSyncSoon();
   obRows("attendance").forEach(r=>{const c=cnt[r.learner_id]=cnt[r.learner_id]||{p:0,n:0};c.n++;if(r.present)c.p++});  // close enough while waiting to upload
   L.forEach(l=>{const c=cnt[l.id];l.att=c?Math.round(100*c.p/c.n):null});
 }
@@ -376,7 +381,10 @@ async function boot(){
 async function enter(user){
   S.view="loading";render();
   const st=await run(sb.from("staff").select("id,name,role").eq("id",user.id).maybeSingle());
-  if(!st){await sb.auth.signOut({scope:"local"}).catch(()=>{});ME=null;S.view="login";S.err="This login is not set up as Matan staff yet.";render();return}
+  if(!st){
+    const pl=await sb.from("parent_links").select("learner_id").eq("user_id",user.id).limit(1).then(r=>r.data,()=>null);
+    if(pl&&pl.length){location.replace("parent.html");return}
+    await sb.auth.signOut({scope:"local"}).catch(()=>{});ME=null;S.view="login";S.err="This login is not set up as Matan staff yet.";render();return}
   ME=st;S.err="";
   if(!DEMO)offlineOwner(user.id);
   await loadAll();
@@ -2668,6 +2676,7 @@ function bindPrivacy(){
     const l=DP.left.find(x=>x.id===DP.del);if(!l||go.disabled)return;
     go.disabled=true;go.textContent="Deleting…";
     try{
+      if(PAR_OK)await sb.storage.from(PHOTO_BUCKET).remove([`kids/${l.id}.jpg`]).catch(()=>{});   // the photo file is not in a table
       const {data,error}=await sb.rpc("matan_erase_learner",{p_learner:l.id,p_reason:$("dp_reason").value});if(error)throw error;
       const n=Object.values(data||{}).reduce((a,b)=>a+(+b||0),0);
       DP.del=null;DP.loaded=false;OV.loaded=false;DP.msg=`Deleted ${n} record${n===1?"":"s"} about ${l.full_name}. Only a note without the name is kept.`;
@@ -3119,12 +3128,83 @@ function bindRep(){
     }catch(e){fail(e)}finally{S.saving=false}};
 }
 
+/* ---------- the parent page (parent.html, migration 18) ---------- */
+// Parents read one small summary per child (parent_snapshots), never the staff tables. The staff app writes it by
+// itself after loading, from the same figures as the term update and the report card: first name, class, attendance,
+// the level in each learning area, what the child does best, one tip for home, and the teacher-checked AI summary
+// for parents. Never support tiers, needs, health, teacher notes or other children. Only changed summaries are sent.
+let PSYNC_T=0,PSYNC_BUSY=false;
+function parentSyncSoon(){if(!PAR_OK)return;clearTimeout(PSYNC_T);PSYNC_T=setTimeout(()=>parentSync().catch(e=>console.warn("Parent page:",e&&e.message)),2500)}
+const strHash=t=>{let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))>>>0;return h.toString(36)};
+function parentData(l,ins){
+  const s=pmScores(l),ks=s?s.sc.map((v,k)=>[v,k]).filter(x=>x[0]!==null):[];
+  const hi=ks.length?ks.reduce((a,b)=>b[0]>a[0]?b:a):null,low=ks.length?ks.reduce((a,b)=>b[0]<a[0]?b:a):null;
+  const best=hi&&low&&hi[0]>low[0]?hi:null,p=ins&&ins.parent;
+  const list=a=>(Array.isArray(a)?a:[]).map(x=>String(x).slice(0,300)).slice(0,4);
+  return {v:1,first:l.name.split(" ")[0],cls:l.cls,school:SCH.name,teacher:TEACH[l.cls]&&TEACH[l.cls]!=="Not assigned"?TEACH[l.cls]:"",
+    term:s?s.term:CUR||"",sofar:!!(s&&s.sofar),att:l.att,days:(l.days||[]).slice(0,10),
+    areas:ks.map(([v,k])=>{const c=kicd(v).c;return {area:areaName(l.cls,k),level:c,text:LEVEL_TXT[c]}}),
+    best:best?areaName(l.cls,best[1]):"",tip:homeTip(l.cls,low?low[1]:0),
+    note:p&&p.summary?{summary:String(p.summary).slice(0,800),strengths:list(p.strengths),ideas:list(p.ideas)}:null};
+}
+async function parentSync(){
+  if(!PAR_OK||!ME||PSYNC_BUSY||!navigator.onLine||!L.length)return;
+  PSYNC_BUSY=true;
+  try{
+    const key="matan_par_sync_"+ME.id;let seen={};try{seen=JSON.parse(localStorage.getItem(key)||"{}")}catch(e){}
+    const ids=L.map(l=>l.id),ins={};
+    if(AI_OK)for(let i=0;i<ids.length;i+=100){   // the newest teacher-checked AI summary for each child
+      const r=await run(sb.from("ai_insights").select("learner_id,content,reviewed_by,generated_at").in("learner_id",ids.slice(i,i+100)).order("generated_at",{ascending:false}));
+      r.forEach(x=>{if(x.reviewed_by&&!ins[x.learner_id])ins[x.learner_id]=x.content})}
+    // each child's photo, only while the photo consent is active
+    const pics={};
+    for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);
+      const [cs,ph]=await Promise.all([run(sb.from("learner_consents").select("learner_id,withdrawn_on").eq("kind","media").in("learner_id",part)),
+        run(sb.from("child_photos").select("learner_id,path").in("learner_id",part))]);
+      const okc=new Set(cs.filter(c=>!c.withdrawn_on).map(c=>c.learner_id));ph.forEach(p=>{if(okc.has(p.learner_id))pics[p.learner_id]=p.path})}
+    const rows=[],at=new Date().toISOString();
+    L.forEach(l=>{const d={...parentData(l,ins[l.id]),photo:pics[l.id]||""},h=strHash(JSON.stringify(d));if(seen[l.id]===h)return;rows.push({r:{learner_id:l.id,data:{...d,at},updated_by:ME.id,updated_at:at},id:l.id,h})});
+    // Children whose learning levels changed since the last summary: their parents get "New learning results".
+    // (Not the first summary, and not attendance: only new or changed levels.)
+    const changed=[];
+    for(let i=0;i<rows.length;i+=100){const part=rows.slice(i,i+100);
+      const old=await run(sb.from("parent_snapshots").select("learner_id,data").in("learner_id",part.map(x=>x.id)));
+      old.forEach(o=>{const n=part.find(x=>x.id===o.learner_id);const lv=a=>JSON.stringify((a||[]).map(x=>x.area+":"+x.level));
+        if(n&&o.data&&n.r.data.areas.length&&lv(o.data.areas)!==lv(n.r.data.areas))changed.push(o.learner_id)})}
+    for(let i=0;i<rows.length;i+=50){const part=rows.slice(i,i+50);
+      await run(sb.from("parent_snapshots").upsert(part.map(x=>x.r),{onConflict:"learner_id"}));part.forEach(x=>{seen[x.id]=x.h})}
+    if(rows.length)try{localStorage.setItem(key,JSON.stringify(seen))}catch(e){}
+    if(changed.length)parentApi({action:"notify_learning",learner_ids:changed}).catch(e=>console.warn("Learning notifications:",e&&e.message));
+  }finally{PSYNC_BUSY=false}
+}
+async function parentApi(body){
+  const {data}=await sb.auth.getSession();
+  if(!data||!data.session)throw new Error("Please sign in again.");
+  const r=await fetch((CFG.API_URL||"")+"/api/parent",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+data.session.access_token},body:JSON.stringify(body)});
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error(j.error||("The parent page service did not answer ("+r.status+"). Check that api/parent.js is deployed on Vercel."));
+  return j;
+}
+function inviteText(l,link){
+  const first=greetName(l.guardian),fn=l.name.split(" ")[0];
+  return `Hello${first?" "+first:""},\n\n${SCH.name} now has the *Matan Parents* app: school news, things to bring, and ${fn}'s attendance and learning.\n\nOpen this link on your phone:\n${link}\n\nType the last 4 digits of your phone number, then choose a 4-number PIN (please do not use your M-Pesa PIN). Next time, sign in with your phone number and PIN. The link works once, for 14 days.\n\nWarm regards,\n${ME.name}\n${SCH.name}`;
+}
+
 /* ---------- messages to parents ---------- */
 // A whole class at once, by WhatsApp or SMS. Everything opens on the staff member's own phone
 // and they press send there, so the school pays nothing and the app sends nothing by itself. Each tap is noted in
 // parent_messages. Messages never mention support tiers, needs or health: only attendance and learning levels,
 // the same as the report card.
-const PM={cls:"",kind:"update",text:"",msgs:{},loadedFor:"",sent:{}};
+const PM={postMsg:"",cls:"",kind:"update",kindSet:false,text:"",msgs:{},loadedFor:"",sent:{},links:{},linkUsers:{},invs:{},inv:{},busy:"",
+  posts:[],reads:{},post:{to:"",title:"",body:"",action:false,due:"",files:[],okPics:false},posting:false,
+  media:{},cphoto:{},purl:{},picBusy:""};
+// Ready-made posts for the parent app: [button, title, message, parents need to do something]
+const POST_T=[["Things to bring","Painting project this week","Please send your child with an old shirt or apron and a box of crayons by Wednesday.",true],
+  ["Swimming tomorrow","Swimming tomorrow","Please pack a towel, a swimming costume and a snack.",true],
+  ["Check results","We did a small check today","We did a short check in class today. You can see your child's learning levels in the app, under Learning.",false],
+  ["School closing","School closes early on Friday","School closes on Friday at 12 noon. Please pick up your child on time.",false],
+  ["Parents' meeting","Parents' meeting on Saturday","There is a parents' meeting at the school on Saturday at 10 am. Please come.",false]];
+const tomorrowStr=()=>{const d=new Date(Date.now()+864e5);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const LEVEL_TXT={EE:"doing very well",ME:"doing well",AE:"getting there",BE:"needs more practice"};
 const HOME_TIP=["read a picture book together and ask your child to tell you about the pictures.","count everyday things together, like cups, spoons or steps.",
   "talk about plants, animals and the weather when you walk outside.","let your child draw, colour, sing or dance, then tell you about it.",
@@ -3173,8 +3253,116 @@ async function loadPm(c){
     const since=new Date(Date.now()-120*864e5).toISOString();
     const rows=await run(sb.from("parent_messages").select("learner_id,channel,language,sent_at").in("learner_id",ids).gte("sent_at",since).order("sent_at",{ascending:false}));
     rows.forEach(m=>{if(!PM.msgs[m.learner_id])PM.msgs[m.learner_id]=m});
+    if(PAR_OK)await loadParentLinks(ids);
   }
+  if(PAR_OK){await loadPosts(c);try{await loadPhotos(ids)}catch(e){console.warn("Photos:",e&&e.message)}}
   PM.loadedFor=c;
+}
+async function loadParentLinks(ids){
+  const [lk,iv]=await Promise.all([run(sb.from("parent_links").select("learner_id,user_id").in("learner_id",ids)),
+    run(sb.from("parent_invites").select("learner_id,created_at,used_at,expires_at").in("learner_id",ids).order("created_at",{ascending:false}))]);
+  ids.forEach(id=>{delete PM.links[id];delete PM.invs[id];delete PM.linkUsers[id]});
+  lk.forEach(x=>{PM.links[x.learner_id]=(PM.links[x.learner_id]||0)+1;(PM.linkUsers[x.learner_id]=PM.linkUsers[x.learner_id]||[]).push(x.user_id)});
+  iv.forEach(x=>{if(!PM.invs[x.learner_id])PM.invs[x.learner_id]=x});
+}
+/* ---------- photos for the parent app (migration 18) ---------- */
+// Only children whose guardian gave photo consent (learner_consents kind "media") may have a photo or appear in
+// activity photos. Photos are kept in a PRIVATE bucket and opened with links that expire after an hour.
+// Each picture is redrawn smaller on the phone before upload: quicker on mobile data, and the redrawing drops the
+// photo's hidden details (where and when it was taken, which phone).
+const PHOTO_BUCKET="parent-photos",MAX_POST_PICS=6;
+async function picShrink(file,max){
+  let src;try{src=await createImageBitmap(file,{imageOrientation:"from-image"})}catch(x){
+    src=await new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=()=>no(new Error("This file is not a photo the app can open."));im.src=URL.createObjectURL(file)})}
+  const k=Math.min(1,max/Math.max(src.width,src.height)),cv=document.createElement("canvas");cv.width=Math.round(src.width*k);cv.height=Math.round(src.height*k);
+  cv.getContext("2d").drawImage(src,0,0,cv.width,cv.height);
+  return await new Promise((ok,no)=>cv.toBlob(b=>b?ok(b):no(new Error("Could not prepare the photo.")),"image/jpeg",0.8));
+}
+const picPath=p=>String(p||"").split("?")[0];
+async function picUrls(paths){
+  const want=[...new Set(paths.map(picPath).filter(p=>p&&!PM.purl[p]))];
+  for(let i=0;i<want.length;i+=100){
+    const {data,error}=await sb.storage.from(PHOTO_BUCKET).createSignedUrls(want.slice(i,i+100),3600);
+    if(error)throw error;(data||[]).forEach(x=>{if(x.signedUrl)PM.purl[x.path]=x.signedUrl});
+  }
+}
+const picImg=(p,cls)=>PM.purl[picPath(p)]?`<img class="${cls}" src="${esc(PM.purl[picPath(p)])}" alt="">`:"";
+async function loadPhotos(ids){
+  if(!ids.length)return;
+  const [cs,ph]=await Promise.all([run(sb.from("learner_consents").select("id,learner_id,withdrawn_on").eq("kind","media").in("learner_id",ids)),
+    run(sb.from("child_photos").select("learner_id,path").in("learner_id",ids))]);
+  ids.forEach(id=>{delete PM.media[id];delete PM.cphoto[id]});
+  cs.forEach(c=>{if(!c.withdrawn_on)PM.media[c.learner_id]=c.id});
+  ph.forEach(p=>{PM.cphoto[p.learner_id]=p.path});
+  try{await picUrls(Object.values(PM.cphoto))}catch(e){console.warn("Photos:",e&&e.message)}
+}
+function photosView(c,ls){
+  const ok=ls.filter(l=>PM.media[l.id]),head=ME.role==="head";
+  let h=`<p class="muted" style="margin:10px 0 0">Each child can have a photo on their parent's app, and appear in activity photos, <b>only</b> if their guardian signed the photo consent. ${ok.length} of ${ls.length} children in ${esc(c)} have it.</p></div>
+   <div class="panel"><h3 style="margin-top:0">${esc(c)}: photo consent and children's photos</h3>`;
+  if(PM.loadedFor!==c)h+=`<p class="muted">Loading…</p>`;
+  h+=ls.map(l=>{
+    const has=!!PM.media[l.id],ph=PM.cphoto[l.id],busy=PM.picBusy===l.id;
+    const pic=ph&&PM.purl[picPath(ph)]?picImg(ph,"pm-face"):av(l,56);
+    return `<div class="areaRow pm-row"><span style="display:flex;gap:12px;align-items:center;min-width:220px;flex:1">${pic}<span><b>${esc(l.name)}</b><br>
+      ${has?`<span class="tag ok">&#10003; Photo consent</span>`:`<span class="tag warn">No photo consent: not in photos</span>`}</span></span>
+      <span class="pm-btns">${has?`<label class="ghost pm-file${busy?" busy":""}">${busy?"Uploading…":ph?"&#128247; Change photo":"&#128247; Add photo"}<input type="file" accept="image/*" data-kpic="${l.id}" hidden ${busy?"disabled":""}></label>
+        ${ph?`<button class="ghost" data-kdel="${l.id}">Remove photo</button>`:""}${head?`<button class="ghost" data-kwd="${l.id}">Withdraw consent</button>`:""}`
+       :`<button class="primary" data-kok="${l.id}">Guardian agreed to photos</button>`}</span></div>`}).join("");
+  return h+`<p class="muted" style="margin-bottom:0">Record consent only when the guardian has signed the school's photo consent. Only the director can withdraw it (the child's photo is then deleted at once).</p></div>`;
+}
+
+// News for the parent app: this class's posts and whole-school posts, newest first, with who saw them.
+const POST_COLS="id,class_id,audience,title,body,needs_action,due_on,author,created_by,created_at,photos";
+async function loadPosts(c){
+  const cid=CLASSIDS[c],q=()=>sb.from("school_posts").select(POST_COLS).is("removed_at",null).order("created_at",{ascending:false}).limit(30);
+  const [a,b]=await Promise.all([cid?run(q().eq("class_id",cid)):[],run(q().is("class_id",null))]);
+  PM.posts=a.concat(b).sort((x,y)=>x.created_at<y.created_at?1:-1).slice(0,30);PM.reads={};
+  if(PM.posts.length){const r=await run(sb.from("post_reads").select("post_id,user_id,seen_at,done_at").in("post_id",PM.posts.map(p=>p.id)));
+    r.forEach(x=>{(PM.reads[x.post_id]=PM.reads[x.post_id]||{})[x.user_id]=x});
+    try{await picUrls(PM.posts.flatMap(p=>p.photos||[]))}catch(e){console.warn("Photos:",e&&e.message)}}
+}
+// For one post and one child: "done", "seen", "unseen" (a parent has the app but has not opened it) or "none" (no parent on the app).
+function postState(p,l){
+  const us=PM.linkUsers[l.id]||[];if(!us.length)return "none";
+  const rs=us.map(u=>(PM.reads[p.id]||{})[u]).filter(Boolean);
+  return rs.some(r=>r.done_at)?"done":rs.length?"seen":"unseen";
+}
+function postsView(c,ls){
+  const P=PM.post,to=P.to==="all"&&isAdmin()?"all":c,adm=isAdmin();
+  const chip=(v,label)=>`<button class="chip" data-pto="${v}" aria-pressed="${to===v}">${label}</button>`;
+  let h=`<p style="margin:10px 0 4px"><b>New post</b> <span class="muted">for</span> ${chip(c,esc(c)+" parents")}${adm?chip("all","Whole school"):""}</p>
+   <div class="tools"><span class="muted">Start from</span>${POST_T.map((t,i)=>`<button class="ghost" data-ptpl="${i}">${t[0]}</button>`).join("")}</div>
+   <p style="margin:6px 0 2px"><label for="po_title"><b>Title</b></label></p>
+   <input id="po_title" maxlength="120" style="width:100%" value="${esc(P.title)}" placeholder="For example: Swimming tomorrow">
+   <p style="margin:8px 0 2px"><label for="po_body"><b>Message</b></label></p>
+   <textarea id="po_body" rows="3" maxlength="2000" style="width:100%" placeholder="What parents need to know">${esc(P.body)}</textarea>
+   <p style="margin:8px 0"><label><input type="checkbox" id="po_act" ${P.action?"checked":""}> Parents need to do something (they press <b>Done</b> in the app)</label>
+   ${P.action?` <label style="margin-left:10px">by <input type="date" id="po_due" value="${esc(P.due||tomorrowStr())}"></label>`:""}</p>
+   <div class="po-pics">${P.files.map((f,i)=>`<span class="po-pic"><img src="${esc(f.url)}" alt=""><button class="ghost" data-pfdel="${i}" aria-label="Remove this photo">&times;</button></span>`).join("")}
+   ${P.files.length<MAX_POST_PICS?`<label class="ghost pm-file">&#128247; Add photos<input type="file" accept="image/*" multiple id="po_files" hidden></label>`:""}</div>
+   ${P.files.length?(()=>{const no=ls.filter(l=>!PM.media[l.id]);return `${to!=="all"&&no.length?`<p class="note watch" style="margin:6px 0">Not allowed in photos (no photo consent): <b>${no.map(l=>esc(l.name.split(" ")[0])).join(", ")}</b>.</p>`:""}
+     <p style="margin:6px 0"><label><input type="checkbox" id="po_picok" ${P.okPics?"checked":""}> Only children with photo consent can be seen in these photos</label></p>`})():""}
+   ${PM.postMsg?`<p class="note good" role="status">${esc(PM.postMsg)}</p>`:""}
+   <button class="primary" id="po_send" ${P.title.trim()&&!PM.posting&&(!P.files.length||P.okPics)?"":"disabled"}>${PM.posting?"Posting…":"Post to "+(to==="all"?"the whole school":esc(c)+" parents")}</button>
+   <p class="muted" style="margin:8px 0 0">The post appears at once in the <b>Matan Parents</b> app of every parent who has it. Never write about a child's health, needs or behaviour here: posts are for everyone in the class.</p></div>`;
+  const onApp=ls.filter(l=>(PM.linkUsers[l.id]||[]).length);
+  h+=`<div class="panel"><h3 style="margin-top:0">News for ${esc(c)} parents</h3>
+   <p class="muted" style="margin-top:0">${onApp.length} of ${ls.length} ${ls.length===1?"family is":"families are"} on the parent app.${onApp.length<ls.length?" Invite the others under <b>Invite parents</b>.":""}</p>`;
+  if(PM.loadedFor!==c)h+=`<p class="muted">Loading…</p>`;
+  else if(!PM.posts.length)h+=`<p class="muted">No posts yet. Your first post appears here.</p>`;
+  h+=PM.posts.map(p=>{
+    const st=ls.map(l=>[l,postState(p,l)]),seen=st.filter(x=>x[1]==="seen"||x[1]==="done").length,done=st.filter(x=>x[1]==="done").length;
+    const can=adm||p.created_by===ME.id;
+    const word={done:"&#10003; Done",seen:"Seen",unseen:"Not opened yet",none:"Not on the app"};
+    return `<div class="post"><p style="margin:0"><b>${esc(p.title)}</b> <span class="tag">${esc(p.audience||(p.class_id?c:"Whole school"))}</span>${p.needs_action?` <span class="tag warn">Needs action${p.due_on?" by "+esc(fmtDate(p.due_on)):""}</span>`:""}</p>
+     <p class="muted" style="margin:2px 0">${esc(fmtDate(p.created_at))} · ${esc(p.author||STAFF[p.created_by]||"")}</p>
+     ${p.body?`<p class="post-body">${esc(p.body)}</p>`:""}
+     ${(p.photos||[]).length?`<div class="po-pics">${p.photos.map(x=>picImg(x,"po-thumb")).join("")}</div>`:""}
+     <p class="muted" style="margin:4px 0">Seen by ${seen} of ${onApp.length} ${esc(c)} famil${onApp.length===1?"y":"ies"} on the app${p.needs_action?` · Done: ${done} of ${onApp.length}`:""}</p>
+     <details><summary class="muted">Who has seen it</summary><ul class="post-who">${st.map(([l,x])=>`<li><span>${esc(l.name)}</span><span class="tag ${x==="done"?"ok":x==="unseen"?"warn":""}">${word[x]}</span></li>`).join("")}</ul></details>
+     ${can?`<button class="ghost" data-prm="${p.id}" style="margin-top:6px">Remove post</button>`:""}</div>`}).join("");
+  return h+`</div>`;
 }
 async function pmLog(rows){
   await run(sb.from("parent_messages").insert(rows.map(r=>({learner_id:r.l.id,term_id:CURID||null,staff_id:ME.id,channel:r.ch,language:"en",body:r.body}))));
@@ -3183,13 +3371,17 @@ async function pmLog(rows){
 }
 function pmView(){
   const vis=visCls();if(!vis.length)return `<p class="muted">You are not set as the teacher of a class yet.</p>`;
-  const c=PM.cls=vis.includes(PM.cls)?PM.cls:vis[0],ls=L.filter(l=>l.cls===c),notice=PM.kind==="notice";
+  if(!PM.kindSet){PM.kindSet=true;if(PAR_OK)PM.kind="posts"}
+  if((PM.kind==="app"||PM.kind==="posts"||PM.kind==="photos")&&!PAR_OK)PM.kind="update";
+  const c=PM.cls=vis.includes(PM.cls)?PM.cls:vis[0],ls=L.filter(l=>l.cls===c),notice=PM.kind==="notice",app=PM.kind==="app",posts=PM.kind==="posts";
   const withNum=ls.filter(l=>waNumber(l.phone)),noText=notice&&!PM.text.trim();
   const chips=(k,v,label)=>`<button class="chip" data-${k}="${v}" aria-pressed="${PM[k]===v}">${label}</button>`;
   let h=`<div class="panel"><h2 style="margin-bottom:4px">Messages to parents</h2>
-   <p class="muted" style="margin-top:0">Send every parent in a class a personal term update or a notice. Each button opens WhatsApp or SMS on <b>your</b> phone with the message ready: check it and press send there. The school pays nothing extra, and messages never mention support tiers, needs or health.</p>
+   ${PM.kind==="photos"?`<p class="muted" style="margin-top:0">Children's photos for the <b>Matan Parents</b> app, and the photo consent they need.</p>`:posts?`<p class="muted" style="margin-top:0">Post news to the <b>Matan Parents</b> app: things to bring, trips, check results, closing days. You see who has read it and, for things to do, who pressed Done.</p>`:`<p class="muted" style="margin-top:0">Send every parent in a class a personal term update or a notice. Each button opens WhatsApp or SMS on <b>your</b> phone with the message ready: check it and press send there. The school pays nothing extra, and messages never mention support tiers, needs or health.</p>`}
    <div class="tools">${vis.map(x=>`<button class="chip" data-pmc="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
-   <div class="tools"><span class="muted">Message</span>${chips("kind","update","Term update (personal)")}${chips("kind","notice","Notice (same for all)")}</div>`;
+   <div class="tools"><span class="muted">Message</span>${PAR_OK?chips("kind","posts","News (parent app)")+chips("kind","photos","Photos")+chips("kind","app","Invite parents"):""}${chips("kind","update","Term update"+(PAR_OK?" (WhatsApp)":" (personal)"))}${chips("kind","notice","Notice"+(PAR_OK?" (WhatsApp)":" (same for all)"))}</div>`;
+  if(posts)return h+postsView(c,ls);
+  if(PM.kind==="photos")return h+photosView(c,ls);
   if(notice){
     h+=`<p style="margin-bottom:4px"><label for="pm_text"><b>Notice</b></label></p>
      <textarea id="pm_text" rows="3" style="width:100%" maxlength="600" placeholder="For example: School closes on Friday at 12 noon.">${esc(PM.text)}</textarea>
@@ -3199,6 +3391,8 @@ function pmView(){
      <p class="muted" id="pm_smsn" style="margin:4px 0 10px">SMS version: "${esc(pmNotice(null,true))}" · ${smsParts(pmNotice(null,true))} SMS each</p>
      <button class="primary" id="pm_all" ${withNum.length&&!noText?"":"disabled"}>SMS to all ${withNum.length} parent${withNum.length===1?"":"s"}</button>
      <span class="muted" style="margin-left:8px">One message with every number filled in. Some phones only take the first number: then use the SMS buttons below one by one.</span>`;
+  }else if(app){
+    h+=`<p class="muted" style="margin:0">Parents can see their own child's attendance and learning on a simple page, with no password. Press <b>Make invite link</b>, then <b>Send by WhatsApp</b>: WhatsApp opens on your phone with the link ready. The parent types the last 4 digits of their phone number once and then stays signed in. Each link works once, for 14 days. Parents never see support tiers, needs, health or notes.</p>`;
   }else{
     h+=`<p class="muted" style="margin:0">Built from each child's latest end-of-term exam (or this term's scores so far) and attendance: the level in each learning area, what they do best, and one thing to try at home. Open a child below to read their message first.</p>`;
   }
@@ -3207,6 +3401,17 @@ function pmView(){
   if(PM.loadedFor!==c)h+=`<p class="muted">Loading the message history…</p>`;
   h+=ls.map(l=>{
     const num=waNumber(l.phone),m=PM.msgs[l.id],fn=l.name.split(" ")[0];
+    if(app){
+      const lk=PM.links[l.id]||0,iv=PM.invs[l.id],mine=PM.inv[l.id],open=iv&&!iv.used_at&&new Date(iv.expires_at)>new Date();
+      const st=lk?`<span class="tag ok">&#10003; Using the parent page${lk>1?" ("+lk+" logins)":""}</span>`:open?`<span class="tag">Invited ${esc(fmtDate(iv.created_at))}, not opened yet</span>`:`<span class="tag">Not invited yet</span>`;
+      const btns=mine?`<button class="${PM.sent["app|"+l.id]?"ghost":"primary"}" data-pawa="${l.id}">${PM.sent["app|"+l.id]?"&#10003; WhatsApp opened":"Send by WhatsApp"}</button><button class="ghost" data-pacp="${l.id}">Copy message</button>`
+        :`<button class="${lk?"ghost":"primary"}" data-pamk="${l.id}" ${!num||PM.busy?"disabled":""}>${PM.busy===l.id?"Making the link…":lk?"New invite link":"Make invite link"}</button>`;
+      const rm=lk&&(isAdmin()||TEACHID[l.cls]===ME.id)?`<button class="ghost" data-parm="${l.id}">Remove access</button>`:"";
+      return `<div class="areaRow pm-row"><span style="display:flex;gap:10px;align-items:center;min-width:220px;flex:1">${av(l,36)}<span><b>${esc(l.name)}</b><br><span class="muted">${esc(l.guardian||"No guardian recorded")}${l.phone?" · "+esc(l.phone):""}</span></span></span>
+       <span>${st}</span><span class="pm-btns">${btns}${rm}</span>
+       ${!num?`<span class="muted" style="flex-basis:100%">No usable phone number for this guardian. Add it on the learner's page.</span>`:""}
+       ${mine?`<span class="muted" style="flex-basis:100%">Link ready for ${esc(mine.guardian||"the guardian")}, works until ${esc(fmtDate(mine.expires_at))}. Send it only to this parent.</span>`:""}</div>`;
+    }
     const done=ch=>PM.sent[PM.kind+"|"+l.id+"|"+ch];
     const off=!num||noText;
     const last=m?`<span class="tag ok">&#10003; Last message ${esc(fmtDate(m.sent_at))} by ${m.channel==="sms"?"SMS":m.channel==="whatsapp"?"WhatsApp":"copy"}</span>`:`<span class="tag">No message in the last 4 months</span>`;
@@ -3217,7 +3422,7 @@ function pmView(){
      <button class="ghost" data-pmsms="${l.id}" ${off?"disabled":""}>${done("sms")?"&#10003; SMS opened":`SMS (${smsParts(short)})`}</button></span>
      ${!num?`<span class="muted" style="flex-basis:100%">No usable phone number for this guardian. Add it on the learner's page.</span>`:""}
      ${notice?"":`<details style="flex-basis:100%"><summary class="muted">Read ${esc(fn)}'s message</summary><pre class="pm-prev">${esc(full)}</pre><p class="muted" style="margin:4px 0">SMS version: "${esc(short)}"</p></details>`}</div>`}).join("");
-  h+=`<p class="muted" style="margin-bottom:0">A tick is saved when you open WhatsApp or SMS, so the director can see which families were reached. If you did not press send on the phone, open it again.</p></div>`;
+  h+=app?`<p class="muted" style="margin-bottom:0">A new link stops the old one. <b>Remove access</b> signs the parent out of this child's page at once (for example if a phone is lost); send a new link afterwards.</p></div>`:`<p class="muted" style="margin-bottom:0">A tick is saved when you open WhatsApp or SMS, so the director can see which families were reached. If you did not press send on the phone, open it again.</p></div>`;
   return h;
 }
 function bindPm(){
@@ -3239,6 +3444,75 @@ function bindPm(){
     try{await pmLog([{l,ch,body}]);rr()}catch(e){fail(e)}};
   document.querySelectorAll("[data-pmwa]").forEach(b=>b.onclick=()=>{const l=byId(b.dataset.pmwa);if(l)send(l,"whatsapp")});
   document.querySelectorAll("[data-pmsms]").forEach(b=>b.onclick=()=>{const l=byId(b.dataset.pmsms);if(l)send(l,"sms")});
+  document.querySelectorAll("[data-pto]").forEach(b=>b.onclick=()=>{PM.post.to=b.dataset.pto==="all"?"all":"";rr()});
+  document.querySelectorAll("[data-ptpl]").forEach(b=>b.onclick=()=>{const t=POST_T[+b.dataset.ptpl];Object.assign(PM.post,{title:t[1],body:t[2],action:t[3],due:t[3]?tomorrowStr():""});rr()});
+  const pt=$("po_title"),pb=$("po_body"),pa=$("po_act"),pd=$("po_due"),ps=$("po_send");
+  if(pt)pt.oninput=()=>{PM.post.title=pt.value;if(ps)ps.disabled=!pt.value.trim()||PM.posting};
+  if(pb)pb.oninput=()=>{PM.post.body=pb.value};
+  if(pa)pa.onchange=()=>{PM.post.action=pa.checked;if(pa.checked&&!PM.post.due)PM.post.due=tomorrowStr();rr()};
+  if(pd)pd.onchange=()=>{PM.post.due=pd.value};
+  if(ps)ps.onclick=async()=>{const P=PM.post;if(!P.title.trim()||PM.posting)return;
+    const all=P.to==="all"&&isAdmin(),cid=all?null:CLASSIDS[c];
+    PM.posting=true;rr();
+    PM.postMsg="";
+    try{const made=await run(sb.from("school_posts").insert({class_id:cid,audience:all?"Whole school":c,title:P.title.trim().slice(0,120),body:P.body.trim().slice(0,2000),
+        needs_action:!!P.action,due_on:P.action&&P.due?P.due:null,author:ME.name,created_by:ME.id}).select("id"));
+      const id=made&&made[0]&&made[0].id,files=P.files;let lost=0;
+      if(id&&files.length){const paths=[];
+        for(let i=0;i<files.length;i++){const path=`posts/${id}/${i+1}.jpg`;
+          const {error}=await sb.storage.from(PHOTO_BUCKET).upload(path,files[i].blob,{contentType:"image/jpeg",upsert:true});if(error)lost++;else paths.push(path)}
+        if(paths.length)await run(sb.from("school_posts").update({photos:paths}).eq("id",id))}
+      files.forEach(f=>URL.revokeObjectURL(f.url));
+      PM.post={to:"",title:"",body:"",action:false,due:"",files:[],okPics:false};await loadPosts(c);
+      // notifications to the parents' phones (the post is saved even if this fails)
+      if(id)try{const n=await parentApi({action:"notify_post",post_id:id});
+        PM.postMsg=`Posted. A notification went to ${n.phones} phone${n.phones===1?"":"s"}`+(n.families>n.phones?` (${n.families} ${n.families===1?"family has":"families have"} the app; some have not turned notifications on, and will see it when they open the app).`:".")}
+      catch(e){PM.postMsg="Posted. Parents see it when they open the app (notifications could not be sent: "+e.message+")."}
+      if(lost)PM.postMsg+=` ${lost} photo${lost===1?"":"s"} could not be uploaded; check the internet and add ${lost===1?"it":"them"} in a new post.`;
+    }catch(e){fail(e)}
+    PM.posting=false;rr()};
+  const pf=$("po_files");
+  if(pf)pf.onchange=async()=>{const fs=[...pf.files].slice(0,MAX_POST_PICS-PM.post.files.length);
+    for(const f of fs){try{const blob=await picShrink(f,1600);PM.post.files.push({blob,url:URL.createObjectURL(blob)})}catch(e){fail(e)}}
+    PM.post.okPics=false;rr()};
+  document.querySelectorAll("[data-pfdel]").forEach(b=>b.onclick=()=>{const f=PM.post.files.splice(+b.dataset.pfdel,1)[0];if(f)URL.revokeObjectURL(f.url);rr()});
+  const pok=$("po_picok");if(pok)pok.onchange=()=>{PM.post.okPics=pok.checked;rr()};
+  // photo consent and children's photos
+  const kids=()=>L.filter(l=>l.cls===c).map(l=>l.id);
+  document.querySelectorAll("[data-kok]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kok);if(!l)return;
+    if(!confirm(`Has ${l.guardian||"the guardian"} signed the school's photo consent for ${l.name}?\n\nOnly press OK if the signed form is at the school.`))return;
+    try{await run(sb.from("learner_consents").insert({learner_id:l.id,kind:"media",granted_by:l.guardian||null,recorded_by:ME.id}));await loadPhotos(kids());parentSyncSoon();rr()}catch(e){fail(e)}});
+  document.querySelectorAll("[data-kpic]").forEach(inp=>inp.onchange=async()=>{const l=byId(inp.dataset.kpic),f=inp.files[0];if(!l||!f||!PM.media[l.id])return;
+    PM.picBusy=l.id;rr();
+    try{const blob=await picShrink(f,640),path=`kids/${l.id}.jpg`;
+      const {error}=await sb.storage.from(PHOTO_BUCKET).upload(path,blob,{contentType:"image/jpeg",upsert:true});if(error)throw error;
+      await run(sb.from("child_photos").upsert({learner_id:l.id,path:path+"?v="+Date.now(),updated_by:ME.id,updated_at:new Date().toISOString()},{onConflict:"learner_id"}));
+      delete PM.purl[path];await loadPhotos(kids());parentSyncSoon()}catch(e){fail(e)}
+    PM.picBusy="";rr()});
+  const dropPic=async l=>{await sb.storage.from(PHOTO_BUCKET).remove([`kids/${l.id}.jpg`]);await run(sb.from("child_photos").delete().eq("learner_id",l.id));delete PM.purl[`kids/${l.id}.jpg`]};
+  document.querySelectorAll("[data-kdel]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kdel);if(!l||!confirm(`Remove ${l.name}'s photo?`))return;
+    try{await dropPic(l);await loadPhotos(kids());parentSyncSoon();rr()}catch(e){fail(e)}});
+  document.querySelectorAll("[data-kwd]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kwd);if(!l||!PM.media[l.id])return;
+    if(!confirm(`Withdraw photo consent for ${l.name}? Their photo is deleted at once. Check older activity photos too, and remove any post where ${l.name.split(" ")[0]} can be seen.`))return;
+    try{await run(sb.from("learner_consents").update({withdrawn_on:todayStr()}).eq("id",PM.media[l.id]));if(PM.cphoto[l.id])await dropPic(l);await loadPhotos(kids());parentSyncSoon();rr()}catch(e){fail(e)}});
+  document.querySelectorAll("[data-prm]").forEach(b=>b.onclick=async()=>{const p=PM.posts.find(x=>x.id===b.dataset.prm);if(!p)return;
+    if(!confirm(`Remove the post "${p.title}"? Parents will no longer see it.`))return;
+    try{await run(sb.from("school_posts").update({removed_at:new Date().toISOString()}).eq("id",p.id));await loadPosts(c);rr()}catch(e){fail(e)}});
+  document.querySelectorAll("[data-pamk]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.pamk);if(!l||PM.busy)return;
+    PM.busy=l.id;rr();
+    try{PM.inv[l.id]=await parentApi({action:"invite",learner_id:l.id});PM.sent["app|"+l.id]=false;PM.invs[l.id]={created_at:new Date().toISOString(),used_at:null,expires_at:PM.inv[l.id].expires_at}}catch(e){fail(e)}
+    PM.busy="";rr()});
+  document.querySelectorAll("[data-pawa]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.pawa),iv=l&&PM.inv[l.id];if(!iv)return;
+    openOut(`https://wa.me/${iv.phone||waNumber(l.phone)}?text=${encodeURIComponent(inviteText(l,iv.link))}`);
+    PM.sent["app|"+l.id]=true;
+    // the log keeps the message without the link itself: the link is a key and is not stored anywhere
+    try{await run(sb.from("parent_messages").insert({learner_id:l.id,term_id:CURID||null,staff_id:ME.id,channel:"whatsapp",language:"en",body:inviteText(l,"[parent page invite link]")}))}catch(e){console.warn(e)}
+    rr()});
+  document.querySelectorAll("[data-pacp]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.pacp),iv=l&&PM.inv[l.id];if(!iv)return;
+    try{await navigator.clipboard.writeText(inviteText(l,iv.link));b.textContent="Copied"}catch(e){prompt("Copy this message:",inviteText(l,iv.link))}});
+  document.querySelectorAll("[data-parm]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.parm);if(!l)return;
+    if(!confirm(`Remove parent page access for ${l.name}? The parent is signed out of this child's page at once. You can send a new invite link later.`))return;
+    try{await run(sb.from("parent_links").delete().eq("learner_id",l.id));delete PM.inv[l.id];await loadParentLinks([l.id]);rr()}catch(e){fail(e)}});
   const all=$("pm_all");if(all)all.onclick=async()=>{
     const ls=L.filter(l=>l.cls===c&&waNumber(l.phone));if(!ls.length||!PM.text.trim())return;
     const body=pmNotice(null,true);

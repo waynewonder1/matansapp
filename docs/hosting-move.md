@@ -77,7 +77,8 @@ Only if the agreement says the school owns the code. Otherwise skip this part an
    - `SUPABASE_SERVICE_ROLE_KEY` (secret)
    - `GEMINI_API_KEY` (the new key from Part 5)
    - `GEMINI_MODEL` = `gemini-2.5-flash`
-   - `CRON_SECRET` = any long random text (locks the daily keep-awake so only Vercel can run it)
+   - `PARENT_PIN_SECRET`: copy it **exactly** from the old project (if it changes, every parent must set a new PIN)
+   - `CRON_SECRET` = any long random text (locks the daily keep-awake so only Vercel can run it; the parents' 6 pm reminder needs it)
 4. Deploy. It gets a temporary address. Open it and sign in: everything should work there.
 5. **Keep the same address.** In the **old** Vercel project: Settings > Domains > remove `matansapp.vercel.app`
    (or delete the old project). Then in the **new** project: Settings > Domains > add `matansapp.vercel.app`.
