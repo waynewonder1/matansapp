@@ -3330,7 +3330,7 @@ function photosView(c,ls){
    <div class="panel"><h3 style="margin-top:0">${esc(c)}: photo consent and children's photos</h3>`;
   if(PM.loadedFor!==c)h+=`<p class="muted">Loading…</p>`;
   if(PM.picMsg)h+=`<p class="note ${PM.picMsg.bad?"watch":"good"}" role="status">${esc(PM.picMsg.t)}</p>`;
-  h+=ls.map(l=>{
+  const row=l=>{
     const has=!!PM.media[l.id],ph=PM.cphoto[l.id],busy=PM.picBusy===l.id,fn=esc(l.name.split(" ")[0]),ask=PM.ask&&PM.ask.id===l.id?PM.ask.k:"";
     const q=ask==="ok"?`Has ${esc(l.guardian||"the guardian")} signed the school's photo consent for ${fn}? Only say yes if the signed form is at the school.`
       :ask==="del"?`Remove ${fn}'s photo?`:ask==="wd"?`Withdraw photo consent for ${fn}? Their photo is deleted at once. Also remove any older post where ${fn} can be seen.`:"";
@@ -3341,7 +3341,13 @@ function photosView(c,ls){
       ${has?`<span class="tag ok">&#10003; Photo consent</span>`:`<span class="tag warn">No photo consent: not in photos</span>`}</span></span>
       <span class="pm-btns">${has?`<label class="ghost pm-file${busy?" busy":""}">${busy?"Uploading…":ph?"&#128247; Change photo":"&#128247; Add photo"}<input type="file" accept="image/*" data-kpic="${l.id}" hidden ${busy?"disabled":""}></label>
         ${ph?`<button class="ghost" data-kdel="${l.id}">Remove photo</button>`:""}${head?`<button class="ghost" data-kwd="${l.id}">Withdraw consent</button>`:""}`
-       :`<button class="primary" data-kok="${l.id}">Guardian agreed to photos</button>`}</span></div>`}).join("");
+       :`<button class="primary" data-kok="${l.id}">Guardian agreed to photos</button>`}</span></div>`};
+  // two lists: children still waiting for consent, and children who have it (they move there once consent is recorded)
+  const wait=ls.filter(l=>!PM.media[l.id]);
+  if(PM.loadedFor===c){
+    h+=`<h4 style="margin:14px 0 4px">Waiting for photo consent (${wait.length})</h4>`+(wait.length?wait.map(row).join(""):`<p class="muted" style="margin:4px 0">Every child in ${esc(c)} has photo consent.</p>`);
+    h+=`<h4 style="margin:18px 0 4px">&#10003; Photo consent given (${ok.length})</h4>`+(ok.length?ok.map(row).join(""):`<p class="muted" style="margin:4px 0">No child in ${esc(c)} has photo consent yet. When a guardian signs the form, press <b>Guardian agreed to photos</b> above.</p>`);
+  }
   return h+`<p class="muted" style="margin-bottom:0">Record consent only when the guardian has signed the school's photo consent. Only the director can withdraw it (the child's photo is then deleted at once).</p></div>`;
 }
 
