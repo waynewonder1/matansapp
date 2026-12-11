@@ -3283,7 +3283,7 @@ async function loadPm(c){
     rows.forEach(m=>{if(!PM.msgs[m.learner_id])PM.msgs[m.learner_id]=m});
     if(PAR_OK)await loadParentLinks(ids);
   }
-  if(PAR_OK){await loadPosts(c);try{await loadPhotos(ids)}catch(e){console.warn("Photos:",e&&e.message)}}
+  if(PAR_OK){await loadPosts(c);try{await loadPhotos(ids)}catch(e){PM.photoErr=(e&&e.message)||String(e);console.warn("Photos:",PM.photoErr)}}
   PM.loadedFor=c;
 }
 async function loadParentLinks(ids){
@@ -3317,11 +3317,14 @@ async function picUrls(paths){
 const picImg=(p,cls)=>PM.purl[picPath(p)]?`<img class="${cls}" src="${esc(PM.purl[picPath(p)])}" alt="">`:"";
 async function loadPhotos(ids){
   if(!ids.length)return;
-  const [cs,ph]=await Promise.all([run(sb.from("learner_consents").select("id,learner_id,withdrawn_on").eq("kind","media").in("learner_id",ids)),
-    run(sb.from("child_photos").select("learner_id,path").in("learner_id",ids))]);
+  // consents and photos load separately: a problem with the photos table must not hide who has consent
+  const [cr,pr]=await Promise.all([sb.from("learner_consents").select("id,learner_id,withdrawn_on").eq("kind","media").in("learner_id",ids),
+    sb.from("child_photos").select("learner_id,path").in("learner_id",ids)]);
+  if(cr.error)throw cr.error;
   ids.forEach(id=>{delete PM.media[id];delete PM.cphoto[id]});
-  cs.forEach(c=>{if(!c.withdrawn_on)PM.media[c.learner_id]=c.id});
-  ph.forEach(p=>{PM.cphoto[p.learner_id]=p.path});
+  (cr.data||[]).forEach(c=>{if(!c.withdrawn_on)PM.media[c.learner_id]=c.id});
+  PM.photoErr=pr.error?pr.error.message:"";
+  (pr.data||[]).forEach(p=>{PM.cphoto[p.learner_id]=p.path});
   try{await picUrls(Object.values(PM.cphoto))}catch(e){console.warn("Photos:",e&&e.message)}
 }
 function photosView(c,ls){
@@ -3329,6 +3332,7 @@ function photosView(c,ls){
   let h=`<p class="muted" style="margin:10px 0 0">Each child can have a photo on their parent's app, and appear in activity photos, <b>only</b> if their guardian signed the photo consent. ${ok.length} of ${ls.length} children in ${esc(c)} have it.</p></div>
    <div class="panel"><h3 style="margin-top:0">${esc(c)}: photo consent and children's photos</h3>`;
   if(PM.loadedFor!==c)h+=`<p class="muted">Loading…</p>`;
+  if(PM.photoErr)h+=`<p class="note watch">The photo list could not be loaded: ${esc(PM.photoErr)}. ${/schema cache|does not exist|Could not find/i.test(PM.photoErr)?"The database's web service does not know the new photo table yet: in Supabase SQL Editor run <b>notify pgrst, 'reload schema';</b> then refresh this page.":"Check the internet and refresh this page."}</p>`;
   if(PM.picMsg)h+=`<p class="note ${PM.picMsg.bad?"watch":"good"}" role="status">${esc(PM.picMsg.t)}</p>`;
   const row=l=>{
     const has=!!PM.media[l.id],ph=PM.cphoto[l.id],busy=PM.picBusy===l.id,fn=esc(l.name.split(" ")[0]),ask=PM.ask&&PM.ask.id===l.id?PM.ask.k:"";
@@ -3532,9 +3536,9 @@ function bindPm(){
   document.querySelectorAll("[data-kyes]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kyes),k=PM.ask&&PM.ask.k;if(!l||!k)return;
     b.disabled=true;const fn=l.name.split(" ")[0];
     try{
-      if(k==="ok"){await run(sb.from("learner_consents").insert({learner_id:l.id,kind:"media",granted_by:l.guardian||null,recorded_by:ME.id}));await loadPhotos(kids());parentSyncSoon();said(`Photo consent recorded for ${fn}. You can add ${fn}'s photo now.`,false)}
+      if(k==="ok"){if(!PM.media[l.id])await run(sb.from("learner_consents").insert({learner_id:l.id,kind:"media",granted_by:l.guardian||null,recorded_by:ME.id}));await loadPhotos(kids());parentSyncSoon();said(`Photo consent recorded for ${fn}. You can add ${fn}'s photo now.`,false)}
       else if(k==="del"){await dropPic(l);await loadPhotos(kids());parentSyncSoon();said(`${fn}'s photo was removed.`,false)}
-      else if(k==="wd"&&PM.media[l.id]){await run(sb.from("learner_consents").update({withdrawn_on:todayStr()}).eq("id",PM.media[l.id]));if(PM.cphoto[l.id])await dropPic(l);await loadPhotos(kids());parentSyncSoon();said(`Photo consent withdrawn for ${fn}; the photo was deleted.`,false)}
+      else if(k==="wd"&&PM.media[l.id]){await run(sb.from("learner_consents").update({withdrawn_on:todayStr()}).eq("learner_id",l.id).eq("kind","media").is("withdrawn_on",null));if(PM.cphoto[l.id])await dropPic(l);await loadPhotos(kids());parentSyncSoon();said(`Photo consent withdrawn for ${fn}; the photo was deleted.`,false)}
     }catch(e){console.error(e);said("Not saved: "+why(e),true)}});
   document.querySelectorAll("[data-kpic]").forEach(inp=>inp.onchange=async()=>{const l=byId(inp.dataset.kpic),f=inp.files[0];if(!l||!f||!PM.media[l.id])return;
     PM.picBusy=l.id;rr();
