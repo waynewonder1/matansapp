@@ -3225,7 +3225,7 @@ function inviteText(l,link){
 // the same as the report card.
 const PM={postMsg:"",cls:"",kind:"update",kindSet:false,text:"",msgs:{},loadedFor:"",sent:{},links:{},linkUsers:{},invs:{},inv:{},busy:"",
   posts:[],reads:{},post:{to:"",title:"",body:"",action:false,due:"",files:[],okPics:false},posting:false,
-  media:{},cphoto:{},purl:{},picBusy:""};
+  media:{},cphoto:{},purl:{},picBusy:"",ask:null,picMsg:null};
 // Ready-made posts for the parent app: [button, title, message, parents need to do something]
 const POST_T=[["Things to bring","Painting project this week","Please send your child with an old shirt or apron and a box of crayons by Wednesday.",true],
   ["Swimming tomorrow","Swimming tomorrow","Please pack a towel, a swimming costume and a snack.",true],
@@ -3329,8 +3329,13 @@ function photosView(c,ls){
   let h=`<p class="muted" style="margin:10px 0 0">Each child can have a photo on their parent's app, and appear in activity photos, <b>only</b> if their guardian signed the photo consent. ${ok.length} of ${ls.length} children in ${esc(c)} have it.</p></div>
    <div class="panel"><h3 style="margin-top:0">${esc(c)}: photo consent and children's photos</h3>`;
   if(PM.loadedFor!==c)h+=`<p class="muted">Loading…</p>`;
+  if(PM.picMsg)h+=`<p class="note ${PM.picMsg.bad?"watch":"good"}" role="status">${esc(PM.picMsg.t)}</p>`;
   h+=ls.map(l=>{
-    const has=!!PM.media[l.id],ph=PM.cphoto[l.id],busy=PM.picBusy===l.id;
+    const has=!!PM.media[l.id],ph=PM.cphoto[l.id],busy=PM.picBusy===l.id,fn=esc(l.name.split(" ")[0]),ask=PM.ask&&PM.ask.id===l.id?PM.ask.k:"";
+    const q=ask==="ok"?`Has ${esc(l.guardian||"the guardian")} signed the school's photo consent for ${fn}? Only say yes if the signed form is at the school.`
+      :ask==="del"?`Remove ${fn}'s photo?`:ask==="wd"?`Withdraw photo consent for ${fn}? Their photo is deleted at once. Also remove any older post where ${fn} can be seen.`:"";
+    if(q)return `<div class="areaRow pm-row"><span style="display:flex;gap:12px;align-items:center;flex:1;min-width:220px">${av(l,56)}<span class="note watch" style="margin:0">${q}</span></span>
+      <span class="pm-btns"><button class="primary" data-kyes="${l.id}">${ask==="ok"?"Yes, it is signed":ask==="del"?"Yes, remove":"Yes, withdraw"}</button><button class="ghost" data-kno="1">Cancel</button></span></div>`;
     const pic=ph&&PM.purl[picPath(ph)]?picImg(ph,"pm-face"):av(l,56);
     return `<div class="areaRow pm-row"><span style="display:flex;gap:12px;align-items:center;min-width:220px;flex:1">${pic}<span><b>${esc(l.name)}</b><br>
       ${has?`<span class="tag ok">&#10003; Photo consent</span>`:`<span class="tag warn">No photo consent: not in photos</span>`}</span></span>
@@ -3460,8 +3465,8 @@ function pmView(){
 function bindPm(){
   const c=PM.cls;
   if(PM.loadedFor!==c&&!S.pmLoading){S.pmLoading=true;loadPm(c).then(()=>{S.pmLoading=false;if(S.view==="par")rr()}).catch(e=>{S.pmLoading=false;PM.loadedFor=c;fail(e)})}
-  document.querySelectorAll("[data-pmc]").forEach(b=>b.onclick=()=>{PM.cls=b.dataset.pmc;S.err="";render()});
-  document.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>{PM.kind=b.dataset.kind;rr()});
+  document.querySelectorAll("[data-pmc]").forEach(b=>b.onclick=()=>{PM.cls=b.dataset.pmc;S.err="";PM.ask=null;PM.picMsg=null;render()});
+  document.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>{PM.kind=b.dataset.kind;PM.ask=null;PM.picMsg=null;rr()});
   document.querySelectorAll("[data-pmt]").forEach(b=>b.onclick=()=>{PM.text=NOTICE_T[+b.dataset.pmt][1];rr()});
   const ta=$("pm_text");
   if(ta){
@@ -3511,22 +3516,29 @@ function bindPm(){
   const pok=$("po_picok");if(pok)pok.onchange=()=>{PM.post.okPics=pok.checked;rr()};
   // photo consent and children's photos
   const kids=()=>L.filter(l=>l.cls===c).map(l=>l.id);
-  document.querySelectorAll("[data-kok]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kok);if(!l)return;
-    if(!confirm(`Has ${l.guardian||"the guardian"} signed the school's photo consent for ${l.name}?\n\nOnly press OK if the signed form is at the school.`))return;
-    try{await run(sb.from("learner_consents").insert({learner_id:l.id,kind:"media",granted_by:l.guardian||null,recorded_by:ME.id}));await loadPhotos(kids());parentSyncSoon();rr()}catch(e){fail(e)}});
+  // questions are asked inside the row (some browsers and app windows block pop-up questions)
+  const ask=(k,id)=>{PM.ask={k,id};PM.picMsg=null;rr()},said=(t,bad)=>{PM.picMsg={t,bad};PM.ask=null;rr()};
+  const why=e=>{const m=(e&&e.message)||String(e);return /row-level security|permission/i.test(m)?"The database did not allow this for your login: "+m:m};
+  document.querySelectorAll("[data-kok]").forEach(b=>b.onclick=()=>ask("ok",b.dataset.kok));
+  document.querySelectorAll("[data-kdel]").forEach(b=>b.onclick=()=>ask("del",b.dataset.kdel));
+  document.querySelectorAll("[data-kwd]").forEach(b=>b.onclick=()=>ask("wd",b.dataset.kwd));
+  document.querySelectorAll("[data-kno]").forEach(b=>b.onclick=()=>{PM.ask=null;rr()});
+  document.querySelectorAll("[data-kyes]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kyes),k=PM.ask&&PM.ask.k;if(!l||!k)return;
+    b.disabled=true;const fn=l.name.split(" ")[0];
+    try{
+      if(k==="ok"){await run(sb.from("learner_consents").insert({learner_id:l.id,kind:"media",granted_by:l.guardian||null,recorded_by:ME.id}));await loadPhotos(kids());parentSyncSoon();said(`Photo consent recorded for ${fn}. You can add ${fn}'s photo now.`,false)}
+      else if(k==="del"){await dropPic(l);await loadPhotos(kids());parentSyncSoon();said(`${fn}'s photo was removed.`,false)}
+      else if(k==="wd"&&PM.media[l.id]){await run(sb.from("learner_consents").update({withdrawn_on:todayStr()}).eq("id",PM.media[l.id]));if(PM.cphoto[l.id])await dropPic(l);await loadPhotos(kids());parentSyncSoon();said(`Photo consent withdrawn for ${fn}; the photo was deleted.`,false)}
+    }catch(e){console.error(e);said("Not saved: "+why(e),true)}});
   document.querySelectorAll("[data-kpic]").forEach(inp=>inp.onchange=async()=>{const l=byId(inp.dataset.kpic),f=inp.files[0];if(!l||!f||!PM.media[l.id])return;
     PM.picBusy=l.id;rr();
     try{const blob=await picShrink(f,640),path=`kids/${l.id}.jpg`;
       const {error}=await sb.storage.from(PHOTO_BUCKET).upload(path,blob,{contentType:"image/jpeg",upsert:true});if(error)throw error;
       await run(sb.from("child_photos").upsert({learner_id:l.id,path:path+"?v="+Date.now(),updated_by:ME.id,updated_at:new Date().toISOString()},{onConflict:"learner_id"}));
-      delete PM.purl[path];await loadPhotos(kids());parentSyncSoon()}catch(e){fail(e)}
+      delete PM.purl[path];await loadPhotos(kids());parentSyncSoon();PM.picMsg={t:`${l.name.split(" ")[0]}'s photo was saved.`,bad:false}}
+    catch(e){console.error(e);PM.picMsg={t:"Photo not saved: "+why(e),bad:true}}
     PM.picBusy="";rr()});
   const dropPic=async l=>{await sb.storage.from(PHOTO_BUCKET).remove([`kids/${l.id}.jpg`]);await run(sb.from("child_photos").delete().eq("learner_id",l.id));delete PM.purl[`kids/${l.id}.jpg`]};
-  document.querySelectorAll("[data-kdel]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kdel);if(!l||!confirm(`Remove ${l.name}'s photo?`))return;
-    try{await dropPic(l);await loadPhotos(kids());parentSyncSoon();rr()}catch(e){fail(e)}});
-  document.querySelectorAll("[data-kwd]").forEach(b=>b.onclick=async()=>{const l=byId(b.dataset.kwd);if(!l||!PM.media[l.id])return;
-    if(!confirm(`Withdraw photo consent for ${l.name}? Their photo is deleted at once. Check older activity photos too, and remove any post where ${l.name.split(" ")[0]} can be seen.`))return;
-    try{await run(sb.from("learner_consents").update({withdrawn_on:todayStr()}).eq("id",PM.media[l.id]));if(PM.cphoto[l.id])await dropPic(l);await loadPhotos(kids());parentSyncSoon();rr()}catch(e){fail(e)}});
   document.querySelectorAll("[data-prm]").forEach(b=>b.onclick=async()=>{const p=PM.posts.find(x=>x.id===b.dataset.prm);if(!p)return;
     if(!confirm(`Remove the post "${p.title}"? Parents will no longer see it.`))return;
     try{await run(sb.from("school_posts").update({removed_at:new Date().toISOString()}).eq("id",p.id));await loadPosts(c);rr()}catch(e){fail(e)}});
