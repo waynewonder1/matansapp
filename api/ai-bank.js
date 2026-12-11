@@ -1,10 +1,10 @@
 // api/ai-bank.js: a Vercel function that drafts child-friendly questions for curriculum outcomes that have none yet.
-// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY, GEMINI_MODEL
+// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, and the AI settings in api/_ai.js (AI_PROVIDER, OPENAI_API_KEY or GEMINI_API_KEY)
 // Only the director or a senior teacher can use it. It sends curriculum text only: no child's information at all.
 // Mode "touch" writes touch or spoken versions of existing questions for blind learners. It gets the question text only.
 // Drafts are saved in the app as "waiting for approval". A person approves them before any child is asked them.
 
-const GEMINI = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
+const ai = require("./_ai");
 const clip = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
 
 const INSTRUCTIONS = `You write assessment questions for kindergarten teachers in Kenya, based on the school's curriculum.
@@ -22,24 +22,8 @@ Rules: the child listens, speaks, or handles real objects found in a Kenyan clas
 Never use pictures, print, the screen, colours, pointing at something far away, or words like "look" or "see". Keep the same learning goal.
 Return only JSON: {"touch": [{"id": number, "touch": string}]} with one entry per question, using the same ids.`;
 
-async function gemini(input, instructions = INSTRUCTIONS) {
-  const url = `${GEMINI}/${process.env.GEMINI_MODEL || "gemini-2.5-flash"}:generateContent`;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: instructions }] },
-    contents: [{ role: "user", parts: [{ text: JSON.stringify(input) }] }],
-    generationConfig: { responseMimeType: "application/json", temperature: 0.5 },
-  });
-  let status = 0;
-  for (const wait of [0, 1200, 3000]) {
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, body });
-    if (res.ok) { const d = await res.json(); return JSON.parse(d?.candidates?.[0]?.content?.parts?.[0]?.text); }
-    status = res.status;
-    if (![429, 500, 502, 503, 504].includes(status)) break;
-  }
-  const e = new Error("Gemini request failed: " + status);
-  e.status = status;
-  throw e;
+function askAI(input, instructions = INSTRUCTIONS) {
+  return ai.ask({ instructions, input, temperature: 0.5 });
 }
 
 async function sb(path, token) {
@@ -50,7 +34,7 @@ async function sb(path, token) {
 module.exports = async function handler(req, res) {
   const send = (code, obj) => { res.statusCode = code; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(obj)); };
   if (req.method !== "POST") return send(405, { error: "Use POST." });
-  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", "GEMINI_API_KEY"]) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
+  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", ai.missingKey()].filter(Boolean)) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return send(401, { error: "Please sign in again." });
   try {
@@ -67,7 +51,7 @@ module.exports = async function handler(req, res) {
         id: Number.isInteger(x && x.id) ? x.id : null, prompt: clip(x && x.prompt, 240), look_for: clip(x && x.look_for, 200),
       })).filter((x) => x.id !== null && x.prompt);
       if (!qs.length) return send(400, { error: "There are no questions to write touch versions for." });
-      const out = await gemini({ class: cls, area: clip(body.area, 60), questions: qs }, TOUCH);
+      const out = await askAI({ class: cls, area: clip(body.area, 60), questions: qs }, TOUCH);
       const ids = new Set(qs.map((x) => x.id));
       const touch = (Array.isArray(out && out.touch) ? out.touch : []).filter((t) => ids.has(t && t.id) && clip(t.touch, 240)).map((t) => ({ id: t.id, touch: clip(t.touch, 240) }));
       if (!touch.length) return send(502, { error: "The AI did not give usable touch versions. Please try again." });
@@ -77,7 +61,7 @@ module.exports = async function handler(req, res) {
       id: Number.isInteger(x && x.id) ? x.id : null, strand: clip(x && x.strand, 60), sub_strand: clip(x && x.sub_strand, 80), outcome: clip(x && x.outcome, 200),
     })).filter((x) => x.id !== null);
     if (!items.length) return send(400, { error: "There is nothing to draft questions for." });
-    const out = await gemini({ class: cls, area: clip(body.area, 60), items });
+    const out = await askAI({ class: cls, area: clip(body.area, 60), items });
     const ids = new Set(items.map((x) => x.id));
     const questions = (Array.isArray(out && out.questions) ? out.questions : []).filter((q) => ids.has(q && q.id) && clip(q.prompt, 240)).map((q) => ({
       id: q.id, shown: clip(q.shown, 8) || "💬", prompt: clip(q.prompt, 240), look_for: clip(q.look_for, 200), touch: clip(q.touch, 240),

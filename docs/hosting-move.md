@@ -23,7 +23,7 @@ Other decisions:
 
 | Decision | Why it matters | Cost (about) |
 |---|---|---|
-| **AI provider** | Gemini (as now) or ChatGPT (only after the director decides; nothing is built for it yet). | Pay per use, with a monthly cap |
+| **AI provider** | ChatGPT (director's choice, 11 Dec 2026) with Gemini kept as a backup. The switch is `AI_PROVIDER` in Vercel. | Pay per use, with a monthly cap |
 | **Who holds the passwords** | The director owns every account. The developer is added as a helper, and can be removed at any time. | - |
 
 ---
@@ -75,8 +75,8 @@ Only if the agreement says the school owns the code. Otherwise skip this part an
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` (secret)
-   - `GEMINI_API_KEY` (the new key from Part 5)
-   - `GEMINI_MODEL` = `gemini-2.5-flash`
+   - `AI_PROVIDER` = `openai` (or `gemini`)
+   - `OPENAI_API_KEY` (the key from Part 5), and `GEMINI_API_KEY` if Gemini is kept as a backup
    - `CRON_SECRET` = any long random text (locks the daily keep-awake so only Vercel can run it)
 4. Deploy. It gets a temporary address. Open it and sign in: everything should work there.
 5. **Keep the same address.** In the **old** Vercel project: Settings > Domains > remove `matansapp.vercel.app`
@@ -88,14 +88,16 @@ In the browser, the old project's address no longer shows a different copy.
 
 ---
 
-## Part 5. The AI key (Gemini)
+## Part 5. The AI key (ChatGPT, with Gemini as a backup)
 
-1. With the school email, open **aistudio.google.com** > Get API key > Create.
-2. Turn on billing for it, and set a **monthly budget alert** (action A13 in docs/privacy-review.md).
-3. Put the key in the new Vercel project (Part 4, step 3) and redeploy.
-4. Delete the old key in the developer's Google account.
+1. With the school email, open **platform.openai.com** > Settings > Billing: add a card and a small prepaid credit.
+   This is separate from any ChatGPT Plus subscription.
+2. Settings > Limits: set a **monthly budget** (action A13 in docs/privacy-review.md).
+3. API keys > Create new secret key. Put it in the new Vercel project as `OPENAI_API_KEY`, set `AI_PROVIDER` = `openai`, and redeploy.
+4. Delete the old key in the previous owner's OpenAI account.
+5. Backup (optional): a Gemini key from **aistudio.google.com**, with billing on, as `GEMINI_API_KEY`.
 
-**Check:** an AI button works on the live app. In AI Studio, the school's key shows the request.
+**Check:** an AI button works on the live app. In the OpenAI dashboard > Usage, the school's key shows the request.
 
 ---
 

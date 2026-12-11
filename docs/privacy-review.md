@@ -37,6 +37,7 @@
 | Supabase | The database and staff logins | EU (Ireland, eu-west-1) | Everything above |
 | Vercel | Hosts the website and the small server functions | Website worldwide; functions in the USA by default | Passes data between the browser, Supabase and Gemini; stores nothing |
 | Google Gemini | Drafts goals, questions, notes, summaries and support-tier suggestions | Google's servers (outside Kenya) | Only what is listed in section 4 |
+| OpenAI (ChatGPT API) | The same AI work, when `AI_PROVIDER` is `openai` (chosen 11 Dec 2026). Only one AI company is used at a time. | OpenAI's servers (USA) | Only what is listed in section 4. API data is not used to train OpenAI's models; requests are sent with `store: false`. The guardian consent wording must name OpenAI before it is switched on. |
 | GitHub | Stores the app's code | USA | **No children's data** (code, database structure, question bank only) |
 
 All three providers that touch children's data are **outside Kenya**. That is a cross-border transfer (DPA s.48 to s.50). For health data, the Act expects the guardian's consent **and** proof of appropriate safeguards. See actions A3 and A4.

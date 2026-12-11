@@ -20,8 +20,10 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` (secret, only used to create staff logins)
-   - `GEMINI_API_KEY`
-   - `GEMINI_MODEL` (for example `gemini-2.5-flash`)
+   - `AI_PROVIDER`: `openai` for ChatGPT, or `gemini` (Gemini is used when this is not set). See `api/_ai.js`.
+   - For ChatGPT: `OPENAI_API_KEY` (from platform.openai.com, API keys; this is paid per use and separate from a ChatGPT Plus subscription) and optionally `OPENAI_MODEL` (default `gpt-5-mini`; it must read photos).
+   - For Gemini: `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (for example `gemini-2.5-flash`).
+   - Keep both keys if you like: changing `AI_PROVIDER` and redeploying switches between them.
 3. **Deploy.** Push to GitHub. Vercel deploys by itself. Redeploy once after adding or changing variables.
 4. **First check.** Sign in as the director. Open Staff, Learners, Curriculum and Report cards.
 

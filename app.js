@@ -749,7 +749,7 @@ function tierPanel(l){
    <p style="margin:6px 0 0"><button class="ghost" id="t_report_save">Save report</button>
    ${!ok?`</p><div class="note tip"><label><input type="checkbox" id="ai_consent2"> The guardian has signed the consent form for AI planning</label><br><button class="ghost" id="ai_consent2_save" style="margin-top:6px">Record consent</button></div>`
     :` <button class="primary" id="t_ai" style="margin-top:0" ${busy?"disabled":""}>${busy?"Reading the report…":"Suggest a tier with AI"}</button> <span class="muted" role="status">${busy?"This can take up to half a minute.":""}</span></p>
-    <p class="muted" style="margin:6px 0 0">When you press the button, the report text goes to Gemini with the class and age. ${fn}’s name, the guardian’s name and any phone numbers are removed first.</p>`}`:""}</div>`;
+    <p class="muted" style="margin:6px 0 0">When you press the button, the report text goes to the school’s AI service (ChatGPT or Gemini) with the class and age. ${fn}’s name, the guardian’s name and any phone numbers are removed first.</p>`}`:""}</div>`;
 }
 function bindTier(l){
   if(!TIER_OK||!l.sup)return;
@@ -840,7 +840,7 @@ async function runMonthly(auto){
     else render();
   }
 }
-// Small AI batches, so Gemini answers inside Vercel's time limit.
+// Small AI batches, so the AI answers inside Vercel's time limit.
 const AIBATCH=5;
 // Drafts questions for curriculum outcomes that have none. They wait for approval in the question bank.
 async function draftBank(c,ba){
@@ -1064,7 +1064,7 @@ function aiPanel(l){
   const busy=S.aiBusy===l.id,a=l.ai,c=a&&a.content||{};
   const wan=waNumber(l.phone),sent=(l.msgs||[]).find(m=>m.ch==="whatsapp"),hasParent=!!(c.parent&&c.parent.summary);
   return `<div class="panel"><h2>AI insights</h2>
-  <p class="muted">Press the button to ask Gemini for a short read on this child’s trends. It sends only the first name, class, age, attendance, scores and teacher comments. Please keep surnames and phone numbers out of comments. These are ideas for the teacher to check, not a diagnosis.</p>
+  <p class="muted">Press the button to ask the school’s AI service (ChatGPT or Gemini) for a short read on this child’s trends. It sends only the first name, class, age, attendance, scores and teacher comments. Please keep surnames and phone numbers out of comments. These are ideas for the teacher to check, not a diagnosis.</p>
   <button class="ghost" id="genai" ${busy||!has(l)?"disabled":""}>${busy?"Generating…":a?"Generate again":"Generate insights"}</button>${has(l)?"":' <span class="muted">Needs at least one completed term.</span>'}
   ${a?`<div style="margin-top:12px"><p class="muted" style="margin:0 0 6px">Generated ${esc(a.at)} · ${esc(a.model)}${a.by?` · read by ${esc(a.by)}`:""}</p>
    <p style="margin:0 0 8px">${esc(c.summary||"")}</p>
@@ -2607,7 +2607,7 @@ th,td{border:1px solid #ddd;padding:4px 6px;text-align:left;vertical-align:top;w
 <h1>Records held about ${esc(name)}</h1>
 <p class="meta">Class ${esc(cls||"—")} · prepared ${esc(made.toLocaleString("en-GB",{day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit"}))} by ${esc(ME.name)}${DEMO?" · <b>DEMO: made-up child</b>":""}</p>
 <div class="box"><p style="margin:0 0 6px">This is every record the school’s learner system (Matan EDU) holds about ${esc(name)}: ${total} record${total===1?"":"s"} in ${secs.length-1} kinds. It was prepared for the child’s guardian, who has the right to see it under the Kenya Data Protection Act 2019 (section 26).</p>
-<p style="margin:0 0 6px">The records are stored by Supabase (in the European Union) and the website runs on Vercel. When AI drafts were made, Google Gemini received the child’s scores and need types <b>without</b> names, phone numbers or ID numbers, and only with the guardian’s consent. A teacher checks every AI draft.</p>
+<p style="margin:0 0 6px">The records are stored by Supabase (in the European Union) and the website runs on Vercel. When AI drafts were made, the school’s AI service (OpenAI ChatGPT or Google Gemini) received the child’s scores and need types <b>without</b> names, phone numbers or ID numbers, and only with the guardian’s consent. A teacher checks every AI draft.</p>
 <p style="margin:0">To correct anything or ask for records to be deleted, speak to the director.</p></div>
 ${secs.map(x=>`<h2>${esc(x.title)} <span class="none">(${x.rows.length})</span></h2>${x.rows.length?`<div class="scroll">${table(x)}</div>`:`<p class="none">None held.</p>`}`).join("")}
 <p class="meta" style="margin-top:30px">This document contains personal and health information about a child. Keep it private, give it only to the child’s guardian, and do not send it by WhatsApp or email.</p>

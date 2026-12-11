@@ -1,13 +1,13 @@
 // api/learners/[id]/insights.js: the "Generate insights" button, as a Vercel function.
 // It replaces the old Node server in matan-backend, which was never part of the Vercel site.
-// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY, GEMINI_MODEL
+// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, and the AI settings in api/_ai.js (AI_PROVIDER, OPENAI_API_KEY or GEMINI_API_KEY)
 //
 // The request runs as the signed-in staff member, so the database rules apply to it.
-// Sent to Gemini: class, age, attendance percent, scores per learning area and short teacher comments. No name, no phone number,
+// Sent to the AI: class, age, attendance percent, scores per learning area and short teacher comments. No name, no phone number,
 // no guardian details: the child's and guardians' names are removed from the comments (api/_privacy.js). Nothing is sent unless the guardian's AI consent is on file for the child.
 
 const { namesFor, redact } = require("../../_privacy");
-const GEMINI = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
+const ai = require("../../_ai");
 const list = (v) => (Array.isArray(v) ? v : []);
 const clip = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
 const scrub = (t, n = 240) =>
@@ -49,30 +49,11 @@ Return only JSON with this shape:
 {"summary": string, "strengths": string[], "watch": string[], "suggestions": [{"area": string, "activity": string}],
  "parent": {"summary": string, "strengths": string[], "support": string, "ideas": string[]}}`;
 
-async function callGemini(payload) {
-  const url = `${GEMINI}/${process.env.GEMINI_MODEL || "gemini-2.5-flash"}:generateContent`;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
-    contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
-    generationConfig: { responseMimeType: "application/json", temperature: 0.3 },
-  });
-  let status = 0;
-  for (const wait of [0, 1500, 4000]) {
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, body });
-    if (res.ok) {
-      const d = await res.json();
-      return JSON.parse(d?.candidates?.[0]?.content?.parts?.[0]?.text);
-    }
-    status = res.status;
-    if (![429, 500, 502, 503, 504].includes(status)) break;
-  }
-  const e = new Error("Gemini request failed: " + status);
-  e.status = status;
-  throw e;
+function askAI(payload) {
+  return ai.ask({ instructions: INSTRUCTIONS, input: payload, temperature: 0.3, waits: [0, 1500, 4000] });
 }
 
-// Words that must never reach a parent. If Gemini uses one, the parent version is dropped and the teacher can press Generate again.
+// Words that must never reach a parent. If the AI uses one, the parent version is dropped and the teacher can press Generate again.
 const NOT_FOR_PARENTS = /\b(scores?|scored|out of 5|dropped|declin\w*|behind|weak|poor|struggl\w*|concern\w*|worr\w*)\b|\/\s*5\b/i;
 function cleanParent(p) {
   if (!p || typeof p !== "object") return null;
@@ -85,7 +66,7 @@ function cleanParent(p) {
 module.exports = async function handler(req, res) {
   const send = (code, obj) => { res.statusCode = code; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(obj)); };
   if (req.method !== "POST") return send(405, { error: "Use POST." });
-  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", "GEMINI_API_KEY"]) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
+  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", ai.missingKey()].filter(Boolean)) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return send(401, { error: "Please sign in again." });
   const id = String((req.query && req.query.id) || "");
@@ -127,7 +108,7 @@ module.exports = async function handler(req, res) {
     if (!history.length) return send(400, { error: "No scores yet for this learner." });
 
     const present = att.json.filter((a) => a.present).length;
-    const parsed = await callGemini({
+    const parsed = await askAI({
       class: learner.classes && learner.classes.name,
       age: learner.birth_year ? new Date().getFullYear() - learner.birth_year : null,
       attendance_percent: att.json.length ? Math.round((100 * present) / att.json.length) : null,
@@ -144,12 +125,12 @@ module.exports = async function handler(req, res) {
     const ins = await fetch(process.env.SUPABASE_URL + "/rest/v1/ai_insights", {
       method: "POST",
       headers: { apikey: process.env.SUPABASE_ANON_KEY, Authorization: "Bearer " + token, "Content-Type": "application/json", Prefer: "return=minimal" },
-      body: JSON.stringify({ learner_id: id, term_id: history[history.length - 1].id, content, model: process.env.GEMINI_MODEL || "gemini-2.5-flash" }),
+      body: JSON.stringify({ learner_id: id, term_id: history[history.length - 1].id, content, model: ai.model() }),
     });
     if (!ins.ok) return send(502, { error: "The insight was written but could not be saved." });
     return send(200, content);
   } catch (e) {
     console.error("insights failed:", e && e.message);
-    return send(e && (e.status === 429 || e.status === 503) ? 503 : 502, { error: e && (e.status === 429 || e.status === 503) ? "Gemini is busy right now. Please try again in a minute." : "Could not generate this right now." });
+    return send(e && (e.status === 429 || e.status === 503) ? 503 : 502, { error: e && (e.status === 429 || e.status === 503) ? "The AI is busy right now. Please try again in a minute." : "Could not generate this right now." });
   }
 };

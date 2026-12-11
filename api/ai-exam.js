@@ -1,5 +1,5 @@
 // api/ai-exam.js: a Vercel function that helps a teacher write a class exam (the Exams tab).
-// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY, GEMINI_MODEL
+// Environment variables: SUPABASE_URL, SUPABASE_ANON_KEY, and the AI settings in api/_ai.js (AI_PROVIDER, OPENAI_API_KEY or GEMINI_API_KEY)
 // Any signed-in staff member can use it. It sends curriculum text and the teacher's own instructions only:
 // no child's name or any information about a child. Everything it writes is a draft that a person checks,
 // and the director or senior teacher approves the exam before any child sits it.
@@ -9,7 +9,7 @@
 // mode "revise": changes the exam the way the teacher asks ("make question 3 easier") and returns only the
 //                questions it changed.
 
-const GEMINI = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
+const ai = require("./_ai");
 const clip = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
 
 const BASE = `You help kindergarten teachers in Kenya write a class exam under the Competency Based Curriculum (CBC).
@@ -31,24 +31,8 @@ Change only what the instruction asks for. Return ONLY the questions you changed
 Return only JSON: {"items": [{"id": number, "shown": string, "prompt": string, "look_for": string, "adapted": string, "adapted_look_for": string}], "note": string}
 "note" is one short sentence telling the teacher what you changed.`;
 
-async function gemini(input, instructions) {
-  const url = `${GEMINI}/${process.env.GEMINI_MODEL || "gemini-2.5-flash"}:generateContent`;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: instructions }] },
-    contents: [{ role: "user", parts: [{ text: JSON.stringify(input) }] }],
-    generationConfig: { responseMimeType: "application/json", temperature: 0.6 },
-  });
-  let status = 0;
-  for (const wait of [0, 1200, 3000]) {
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, body });
-    if (res.ok) { const d = await res.json(); return JSON.parse(d?.candidates?.[0]?.content?.parts?.[0]?.text); }
-    status = res.status;
-    if (![429, 500, 502, 503, 504].includes(status)) break;
-  }
-  const e = new Error("Gemini request failed: " + status);
-  e.status = status;
-  throw e;
+function askAI(input, instructions) {
+  return ai.ask({ instructions, input, temperature: 0.6 });
 }
 
 async function sb(path, token) {
@@ -64,7 +48,7 @@ const tidy = (q) => ({
 module.exports = async function handler(req, res) {
   const send = (code, obj) => { res.statusCode = code; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(obj)); };
   if (req.method !== "POST") return send(405, { error: "Use POST." });
-  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", "GEMINI_API_KEY"]) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
+  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", ai.missingKey()].filter(Boolean)) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return send(401, { error: "Please sign in again." });
   try {
@@ -91,7 +75,7 @@ module.exports = async function handler(req, res) {
     if (revise && !instructions) return send(400, { error: "Tell the AI what to change." });
 
     const exam = { class: cls, exam_type: { opener: "Opener (start of term)", mid: "Mid-term", end: "End-of-term" }[kind], teacher_instructions: instructions, questions: items };
-    const out = await gemini(exam, revise ? REVISE : DRAFT);
+    const out = await askAI(exam, revise ? REVISE : DRAFT);
     const ids = new Set(items.map((x) => x.id));
     const got = (Array.isArray(out && out.items) ? out.items : []).filter((q) => q && ids.has(q.id)).map(tidy);
     if (!revise) {

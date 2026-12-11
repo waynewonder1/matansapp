@@ -1,15 +1,15 @@
 // api/ai-plan.js: a Vercel function that suggests goals and individual questions for one learner.
 // Environment variables (Vercel, Settings, Environment Variables):
-//   SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY, GEMINI_MODEL
+//   SUPABASE_URL, SUPABASE_ANON_KEY, and the AI settings in api/_ai.js (AI_PROVIDER, OPENAI_API_KEY or GEMINI_API_KEY)
 //
 // The browser sends its own sign-in token. This function uses that token to ask Supabase who the person is
-// and whether the guardian has signed the AI consent for this child. Without both, nothing is sent to Gemini.
-// Only these fields ever reach Gemini: class, age, pathway, types of need, accommodations, scores,
+// and whether the guardian has signed the AI consent for this child. Without both, nothing is sent to the AI.
+// Only these fields ever reach the AI: class, age, pathway, types of need, accommodations, scores,
 // current goals and earlier individual questions. Never a name, a note, a health note or guardian details.
 // Goals and questions are typed by people, so the child's and guardians' names are removed from them here too (api/_privacy.js).
 
 const { namesFor, redact } = require("./_privacy");
-const GEMINI = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta/models";
+const ai = require("./_ai");
 const NEEDS = ["visual", "hearing", "physical", "intellectual", "speech_language", "other"];
 const PATHWAYS = ["regular", "regular_adapted", "specialised_foundation", "specialised_intermediate"];
 const AREAS = ["Language Activities", "Mathematical Activities", "Environmental Activities", "Creative Activities", "Christian Religious Education"];
@@ -90,27 +90,8 @@ Limits: 2 or 3 goals, each one sentence, measurable, doable in 6 to 12 weeks ("w
 "reason" is one short plain sentence on why this suits the child, with no labels or diagnoses. "adapted_for" is the need type it was
 adapted for, or an empty string.`;
 
-async function gemini(payload) {
-  const url = `${GEMINI}/${process.env.GEMINI_MODEL || "gemini-2.5-flash"}:generateContent`;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
-    contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
-    generationConfig: { responseMimeType: "application/json", temperature: 0.4 },
-  });
-  let status = 0;
-  for (const wait of [0, 1200, 3000]) {
-    if (wait) await new Promise((r) => setTimeout(r, wait));
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY }, body });
-    if (res.ok) {
-      const data = await res.json();
-      return JSON.parse(data?.candidates?.[0]?.content?.parts?.[0]?.text);
-    }
-    status = res.status;
-    if (![429, 500, 502, 503, 504].includes(status)) break;
-  }
-  const e = new Error("Gemini request failed: " + status);
-  e.status = status;
-  throw e;
+function askAI(payload) {
+  return ai.ask({ instructions: INSTRUCTIONS, input: payload, temperature: 0.4 });
 }
 
 // Checks the model's answer and keeps only safe, well-shaped items.
@@ -150,7 +131,7 @@ async function sb(path, token) {
 module.exports = async function handler(req, res) {
   const send = (code, obj) => { res.statusCode = code; res.setHeader("Content-Type", "application/json"); res.setHeader("Cache-Control", "no-store"); res.end(JSON.stringify(obj)); };
   if (req.method !== "POST") return send(405, { error: "Use POST." });
-  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", "GEMINI_API_KEY"]) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
+  for (const k of ["SUPABASE_URL", "SUPABASE_ANON_KEY", ai.missingKey()].filter(Boolean)) if (!process.env[k]) return send(500, { error: "The AI service is not set up yet: " + k + " is missing in Vercel." });
   const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return send(401, { error: "Please sign in again." });
   try {
@@ -170,7 +151,7 @@ module.exports = async function handler(req, res) {
     clean.current_goals.forEach((g) => { g.goal = redact(g.goal, names); });
     clean.question_results.forEach((q) => { q.prompt = redact(q.prompt, names); });
     clean.existing_questions = clean.existing_questions.map((x) => redact(x, names));
-    const out = cleanOutput(await gemini(clean), clean.need_types);
+    const out = cleanOutput(await askAI(clean), clean.need_types);
     if (!out.goals.length && !out.questions.length) return send(502, { error: "The AI did not give usable suggestions. Please try again." });
     return send(200, out);
   } catch (e) {
