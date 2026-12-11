@@ -167,7 +167,10 @@
       sb.from("post_reads").select("post_id,seen_at,done_at").eq("user_id", user.id)]);
     if (sn.error) throw sn.error;
     S.kids = (sn.data || []).map((r) => ({ ...r.data, at: r.data.at || r.updated_at }));
-    S.posts = ps.error ? [] : ps.data || [];
+    let posts = ps;
+    if (ps.error && /photos/.test(ps.error.message || ""))   // the photos part of migration 18 is missing: news without photos
+      posts = await sb.from("school_posts").select("id,class_id,audience,title,body,needs_action,due_on,author,created_at").is("removed_at", null).order("created_at", { ascending: false }).limit(60);
+    S.posts = posts.error ? [] : posts.data || [];
     S.reads = {}; (rd.data || []).forEach((r) => { S.reads[r.post_id] = r; });
     try { await signPhotos(S.kids.map((k) => k.photo).concat(S.posts.flatMap((p) => p.photos || []))); } catch (e) {}
     return { kids: S.kids, waiting: ids.length - S.kids.length };

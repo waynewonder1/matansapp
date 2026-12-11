@@ -3185,10 +3185,11 @@ async function parentSync(force){
       r.forEach(x=>{if(x.reviewed_by&&!ins[x.learner_id])ins[x.learner_id]=x.content})}
     // each child's photo, only while the photo consent is active
     const pics={};
-    for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);
+    try{for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);
       const [cs,ph]=await Promise.all([run(sb.from("learner_consents").select("learner_id,withdrawn_on").eq("kind","media").in("learner_id",part)),
         run(sb.from("child_photos").select("learner_id,path").in("learner_id",part))]);
-      const okc=new Set(cs.filter(c=>!c.withdrawn_on).map(c=>c.learner_id));ph.forEach(p=>{if(okc.has(p.learner_id))pics[p.learner_id]=p.path})}
+      const okc=new Set(cs.filter(c=>!c.withdrawn_on).map(c=>c.learner_id));ph.forEach(p=>{if(okc.has(p.learner_id))pics[p.learner_id]=p.path})}}
+    catch(e){console.warn("Children's photos:",e&&e.message)}   // without photos, the pages are still written
     const rows=[],at=new Date().toISOString();
     L.forEach(l=>{const d={...parentData(l,ins[l.id]),photo:pics[l.id]||""},h=strHash(JSON.stringify(d));if(seen[l.id]===h&&!(force&&force.includes(l.id)))return;rows.push({r:{learner_id:l.id,data:{...d,at},updated_by:ME.id,updated_at:at},id:l.id,h})});
     // Children whose learning levels changed since the last summary: their parents get "New learning results".
@@ -3340,10 +3341,13 @@ function photosView(c,ls){
 }
 
 // News for the parent app: this class's posts and whole-school posts, newest first, with who saw them.
-const POST_COLS="id,class_id,audience,title,body,needs_action,due_on,author,created_by,created_at,photos";
+let POST_COLS="id,class_id,audience,title,body,needs_action,due_on,author,created_by,created_at,photos";
 async function loadPosts(c){
   const cid=CLASSIDS[c],q=()=>sb.from("school_posts").select(POST_COLS).is("removed_at",null).order("created_at",{ascending:false}).limit(30);
-  const [a,b]=await Promise.all([cid?run(q().eq("class_id",cid)):[],run(q().is("class_id",null))]);
+  let a,b;
+  try{[a,b]=await Promise.all([cid?run(q().eq("class_id",cid)):[],run(q().is("class_id",null))])}
+  catch(e){if(!/photos/.test(e&&e.message||"")||!POST_COLS.endsWith(",photos"))throw e;   // migration 18 photos part missing: posts without photos
+    POST_COLS=POST_COLS.replace(",photos","");[a,b]=await Promise.all([cid?run(q().eq("class_id",cid)):[],run(q().is("class_id",null))])}
   PM.posts=a.concat(b).sort((x,y)=>x.created_at<y.created_at?1:-1).slice(0,30);PM.reads={};
   if(PM.posts.length){const r=await run(sb.from("post_reads").select("post_id,user_id,seen_at,done_at").in("post_id",PM.posts.map(p=>p.id)));
     r.forEach(x=>{(PM.reads[x.post_id]=PM.reads[x.post_id]||{})[x.user_id]=x});

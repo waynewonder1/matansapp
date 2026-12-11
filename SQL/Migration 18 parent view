@@ -252,7 +252,10 @@ create policy matan_photos_parent_read on storage.objects for select to authenti
 revoke all on public.parent_accounts, public.parent_links, public.parent_invites, public.parent_snapshots,
   public.school_posts, public.post_reads, public.push_subscriptions, public.child_photos from anon;
 
--- Checks: all seven should say true.
+-- Tell the database's web service (PostgREST) about the new tables and columns at once.
+notify pgrst, 'reload schema';
+
+-- Checks: all eight should say true.
 select
   to_regclass('public.parent_snapshots') is not null as snapshots,
   to_regclass('public.parent_links') is not null as links,
@@ -260,6 +263,7 @@ select
   to_regclass('public.post_reads') is not null as reads,
   to_regclass('public.push_subscriptions') is not null as notifications,
   exists (select 1 from storage.buckets where id = 'parent-photos' and not public) as photos,
+  exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'school_posts' and column_name = 'photos') as post_photos,
   (select bool_and(relrowsecurity) from pg_class where oid in ('public.parent_accounts'::regclass, 'public.parent_links'::regclass,
      'public.parent_invites'::regclass, 'public.parent_snapshots'::regclass, 'public.school_posts'::regclass,
      'public.post_reads'::regclass, 'public.push_subscriptions'::regclass, 'public.child_photos'::regclass)) as rules_on;
