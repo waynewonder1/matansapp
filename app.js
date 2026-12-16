@@ -3226,7 +3226,7 @@ function inviteText(l,link){
 // the same as the report card.
 const PM={postMsg:"",cls:"",kind:"update",kindSet:false,text:"",msgs:{},loadedFor:"",sent:{},links:{},linkUsers:{},invs:{},inv:{},busy:"",
   posts:[],reads:{},post:{to:"",title:"",body:"",action:false,due:"",files:[],okPics:false},posting:false,
-  media:{},cphoto:{},purl:{},picBusy:"",ask:null,picMsg:null,fees:{},feeInfo:null,feeErr:"",feeMsg:null,feeBusy:"",feeDraft:{}};
+  media:{},cphoto:{},purl:{},picBusy:"",ask:null,picMsg:null,fees:{},feeInfo:null,feeErr:"",feeMsg:null,feeBusy:"",feeDraft:{},feeAsk:""};
 // Ready-made posts for the parent app: [button, title, message, parents need to do something]
 const POST_T=[["Things to bring","Painting project this week","Please send your child with an old shirt or apron and a box of crayons by Wednesday.",true],
   ["Swimming tomorrow","Swimming tomorrow","Please pack a towel, a swimming costume and a snack.",true],
@@ -3402,7 +3402,8 @@ function feesView(c,ls){
      <label>Paid so far (KSh)<input data-fpaid="${l.id}" inputmode="decimal" value="${t?esc(t.paid):F[l.id]?esc(p):""}"></label>
      <label>Account number <span class="muted">(optional)</span><input data-fref="${l.id}" maxlength="40" value="${esc(t?t.ref:f.pay_ref||"")}"></label>
      <label>Payment link <span class="muted">(optional)</span><input data-flink="${l.id}" maxlength="500" value="${esc(t?t.link:f.pay_link||"")}" placeholder="https://..."></label></span>
-     <span class="pm-btns"><button class="primary" data-fsave="${l.id}" ${busy?"disabled":""}>${busy?"Saving…":"Save"}</button></span>
+     <span class="pm-btns"><button class="primary" data-fsave="${l.id}" ${busy?"disabled":""}>${busy?"Saving…":"Save"}</button>${F[l.id]&&PM.feeAsk!==l.id?`<button class="ghost" data-fdel="${l.id}" ${busy?"disabled":""}>Remove fee</button>`:""}</span>
+     ${PM.feeAsk===l.id?`<span class="note watch" style="flex-basis:100%;margin:6px 0 0">Remove ${esc(l.name.split(" ")[0])}'s fee for ${esc(CUR||"this term")}? The School fees card disappears from their parent's app. <button class="primary" data-fdyes="${l.id}">Yes, remove</button> <button class="ghost" data-fdno="1">Cancel</button></span>`:""}
      ${f.updated_at?`<span class="muted" style="flex-basis:100%">Last changed ${esc(fmtDate(f.updated_at))}.</span>`:""}</div>`}).join("");
   return h+`<p class="muted" style="margin-bottom:0">The account number and payment link of a child are only needed if they differ from the school's ones above (for example a TendePay invoice link for that child). Parents never see other children's fees.</p></div>`;
 }
@@ -3430,6 +3431,12 @@ function bindFees(c){
     catch(e){msg("Could not save: "+((e&&e.message)||e),true)}
     PM.feeBusy="";rr()};
   const noTerm=()=>{if(CURID)return false;msg("There is no term in the database yet, so fees cannot be saved.",true);rr();return true};
+  document.querySelectorAll("[data-fdel]").forEach(b=>b.onclick=()=>{PM.feeAsk=b.dataset.fdel;PM.feeMsg=null;rr()});
+  document.querySelectorAll("[data-fdno]").forEach(b=>b.onclick=()=>{PM.feeAsk="";rr()});
+  document.querySelectorAll("[data-fdyes]").forEach(b=>b.onclick=async()=>{const id=b.dataset.fdyes,l=byId(id);PM.feeAsk="";PM.feeBusy=id;rr();
+    try{await run(sb.from("fee_balances").delete().eq("learner_id",id).eq("term_id",CURID));delete PM.fees[id];delete PM.feeDraft[id];msg(`${l.name}'s fee was removed.`)}
+    catch(e){msg("Could not remove: "+((e&&e.message)||e),true)}
+    PM.feeBusy="";rr()});
   document.querySelectorAll("[data-fsave]").forEach(b=>b.onclick=()=>{const id=b.dataset.fsave;if(noTerm())return;
     let row;try{row=rowOf(id)}catch(e){msg(e.message,true);return rr()}
     save([row],id,`Saved for ${byId(id).name}. Their parent sees it the next time they open the app.`)});
@@ -3563,7 +3570,7 @@ function pmView(){
 function bindPm(){
   const c=PM.cls;
   if(PM.loadedFor!==c&&!S.pmLoading){S.pmLoading=true;loadPm(c).then(()=>{S.pmLoading=false;if(S.view==="par")rr()}).catch(e=>{S.pmLoading=false;PM.loadedFor=c;fail(e)})}
-  document.querySelectorAll("[data-pmc]").forEach(b=>b.onclick=()=>{PM.cls=b.dataset.pmc;S.err="";PM.ask=null;PM.picMsg=null;PM.feeMsg=null;PM.feeDraft={};render()});
+  document.querySelectorAll("[data-pmc]").forEach(b=>b.onclick=()=>{PM.cls=b.dataset.pmc;S.err="";PM.ask=null;PM.picMsg=null;PM.feeMsg=null;PM.feeDraft={};PM.feeAsk="";render()});
   document.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>{PM.kind=b.dataset.kind;PM.ask=null;PM.picMsg=null;PM.feeMsg=null;rr()});
   if(PM.kind==="fees")bindFees(c);
   document.querySelectorAll("[data-pmt]").forEach(b=>b.onclick=()=>{PM.text=NOTICE_T[+b.dataset.pmt][1];rr()});
