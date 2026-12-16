@@ -15,7 +15,7 @@ A school system for Playgroup, PP1 and PP2. It runs on **Vercel** (the website a
 
 ## Set up
 
-1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 18 are the newest; 18 adds the parent page). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead: it already holds migrations up to 17, so afterwards run only migration 18 and newer. Moving to the school's own accounts: see `docs/hosting-move.md`. Skip any you already ran.
+1. **Database.** In Supabase, open the SQL Editor and run every file in `sql/` in number order (migration 4 to 19 are the newest; 18 adds the parent page, 19 school fees). For a brand-new, empty Supabase project, run `SQL/0-rebuild-from-empty.sql` instead: it already holds migrations up to 17, so afterwards run only migration 18 and newer. Moving to the school's own accounts: see `docs/hosting-move.md`. Skip any you already ran.
 2. **Secrets.** In Vercel, open your project, then Settings, then Environment Variables. Add these for Production and Preview:
    - `SUPABASE_URL`
    - `SUPABASE_ANON_KEY`
@@ -95,6 +95,11 @@ School-to-parent communication and each child's progress. Needs migration 18, an
   - Photos are in a **private** store (`parent-photos`); the app shows them with links that stop working after 1 hour. A parent sees only their own child's photo and the posts for their class or the whole school.
   - **Parent's app:** "This week at Matan" (days in school, activities, photo strip), and a **📸 Photos** gallery grouped by month with a full-screen viewer.
 - **Friday recap:** the 6 pm job on Fridays sends every parent with notifications "Amani's week at Matan" (days in school, activities, photos, anything not done). On the last Friday of the month it adds "The December album has N photos".
+- **School fees** (migration 19; Parents page > **School fees**, director and senior teacher only; teachers do not see fees):
+  - **How parents pay (whole school):** the M-Pesa Paybill number, what parents type as the account number, an optional payment link (for example from TendePay), and a note.
+  - **Per child, for the current term:** the fee, the amount paid so far, and optionally the child's own account number or payment link (for example their TendePay invoice link). **Same fee for every child** fills in the fee for children who have none yet.
+  - **Parent's app:** a **💳 School fees** card per child: fee, paid, balance (or "✓ Paid"), and how to pay with a **Pay now** button.
+  - The app **never handles money**: parents pay as before (M-Pesa, bank or TendePay) and the office types the new total paid. TendePay has no public connection for apps yet; if the school gets API access from TendePay, payments could later be marked paid automatically.
 
 ## Staff sign-in with a QR code
 

@@ -30,6 +30,7 @@
 | Consents | Which consents a guardian gave, and when | Personal data |
 | Parent app (migration 18, 11 Dec 2026) | A login per guardian phone number (phone + 4-number PIN; the PIN is never stored), which children it may see, school news posts and who saw them, one-time invite links (only a hash is kept), and a short summary per child: first name, class, attendance, the level per learning area, a home tip, the teacher-checked AI summary for parents | Personal data of a child. A parent sees only their own child; no tiers, needs, health or notes |
 | Photos in the parent app (migration 18, 11 Dec 2026) | A photo of each child whose guardian signed the photo consent, and activity photos in news posts. Kept in a private store; shown through links that expire after 1 hour. Shrunk on the phone, which removes location and device details. | Personal data of a child (image). Only with photo consent (`media`); withdrawing it deletes the child's photo. Teachers must tick that only children with consent can be seen before posting. Photos never go to the AI. |
+| School fees in the parent app (migration 19, 16 Dec 2026) | Per child and term: the fee, the amount paid, an optional account number and payment link; one school-wide set of payment details (Paybill, account instructions, link, note) | Personal data of the family (money owed). Only the director and the senior teacher see it in the staff app; a parent sees only their own children. No money or M-Pesa details pass through the app. |
 | Staff | Names, roles, phone numbers, staff attendance with sign-in and sign-out times (QR sign-in, added 29 Nov 2026: no location or photo is recorded) | Personal data |
 
 ## 3. Where the data goes
@@ -138,6 +139,7 @@ Supabase's **free plan keeps no backups** at all. Before this update, a damaged 
 | A13 | **AI spending limit** on the Gemini or OpenAI account, so misuse of a staff login cannot run up the bill. A per-person daily limit in the app can follow after launch. | Director / developer | Medium |
 | A15 | **Parent page:** tell guardians in the privacy notice that the parent page exists and what it shows. Use **Remove access** at once when a guardian reports a lost phone or a change of custody, and before inviting a new guardian for a child. | Director | Medium |
 | A16 | **Photos:** keep the signed photo consent forms at the school. Tell guardians that photos are shown only to parents in the same class (or the whole school for school-wide posts) and ask them not to share them. When a guardian withdraws consent, also remove older posts where the child can be seen. | Director | Medium |
+| A17 | **School fees:** only the director and senior teacher record fees. Check that the Paybill number and payment link on the School fees page are the school's own before parents see them (a wrong number sends money to someone else). If TendePay is used, ask TendePay to confirm it is registered with the ODPC as a data processor for the school. | Director | High |
 | A14 | **After launch:** serve the Supabase and QR libraries from the app itself (or with integrity checks) instead of outside sites. | Developer | Low |
 
 ## 9. Questions for the advisor

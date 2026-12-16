@@ -132,7 +132,7 @@
   }
 
   // ---------- the home page ----------
-  const S = { uid: "", kids: [], posts: [], reads: {}, fresh: new Set(), greet: "", first: false, pushOn: false, pushBusy: false, pushErr: "", url: {}, pics: [], box: -1 };
+  const S = { fees: {}, feeInfo: null, uid: "", kids: [], posts: [], reads: {}, fresh: new Set(), greet: "", first: false, pushOn: false, pushBusy: false, pushErr: "", url: {}, pics: [], box: -1 };
   // Photos are in a private store: each one is opened with a link that works for one hour.
   const picPath = (p) => String(p || "").split("?")[0];
   async function signPhotos(paths) {
@@ -167,15 +167,55 @@
       sb.from("school_posts").select("id,class_id,audience,title,body,needs_action,due_on,author,created_at,photos").is("removed_at", null).order("created_at", { ascending: false }).limit(60),
       sb.from("post_reads").select("post_id,seen_at,done_at").eq("user_id", user.id)]);
     if (sn.error) throw sn.error;
-    S.kids = (sn.data || []).map((r) => ({ ...r.data, at: r.data.at || r.updated_at }));
+    S.kids = (sn.data || []).map((r) => ({ ...r.data, lid: r.learner_id, at: r.data.at || r.updated_at }));
     let posts = ps;
     if (ps.error && /photos/.test(ps.error.message || ""))   // the photos part of migration 18 is missing: news without photos
       posts = await sb.from("school_posts").select("id,class_id,audience,title,body,needs_action,due_on,author,created_at").is("removed_at", null).order("created_at", { ascending: false }).limit(60);
     S.posts = posts.error ? [] : posts.data || [];
     S.reads = {}; (rd.data || []).forEach((r) => { S.reads[r.post_id] = r; });
+    await loadFees(ids);
     S.picErr = "";
     try { await signPhotos(S.kids.map((k) => k.photo).concat(S.posts.flatMap((p) => p.photos || []))); } catch (e) { S.picErr = (e && e.message) || String(e); console.warn("Photos:", S.picErr); }
     return { kids: S.kids, waiting: ids.length - S.kids.length };
+  }
+
+  // ---------- school fees (migration 19): the latest term's fee, what is paid, and how to pay ----------
+  // If migration 19 has not been run yet, the fees card is simply not shown.
+  async function loadFees(ids) {
+    S.fees = {}; S.feeInfo = null;
+    try {
+      const [fb, fi] = await Promise.all([
+        sb.from("fee_balances").select("learner_id,term_id,term_label,amount_due,amount_paid,pay_ref,pay_link,updated_at").in("learner_id", ids).order("term_id", { ascending: false }),
+        sb.from("fee_payment_info").select("paybill,account_hint,pay_link,note").eq("id", 1).maybeSingle()]);
+      if (fb.error) return;
+      (fb.data || []).forEach((r) => { if (!S.fees[r.learner_id]) S.fees[r.learner_id] = r; });   // newest term first
+      S.feeInfo = (fi && fi.data) || {};
+    } catch (e) { console.warn("Fees:", e && e.message); }
+  }
+  const ksh = (n) => "KSh " + Number(n || 0).toLocaleString("en-GB", { maximumFractionDigits: 2 });
+  const safeLink = (u) => /^https:\/\/[^\s"<>]+$/.test(u || "") ? u : "";
+  function feesCard() {
+    const I = S.feeInfo, kids = S.kids.filter((k) => S.fees && S.fees[k.lid]);
+    if (!I || !kids.length) return "";
+    const rows = kids.map((k) => {
+      const f = S.fees[k.lid], bal = Number(f.amount_due) - Number(f.amount_paid), link = safeLink(f.pay_link) || safeLink(I.pay_link);
+      const acc = f.pay_ref || I.account_hint || "";
+      return `<div class="pv-fee">
+        <p style="margin:0"><b>${esc(k.first)}</b>${f.term_label ? ` <span class="muted">· ${esc(f.term_label)}</span>` : ""}</p>
+        <div class="pv-stats pv-fee-stats">
+          <div class="stat"><b>${ksh(f.amount_due)}</b><span>Fees this term</span></div>
+          <div class="stat"><b>${ksh(f.amount_paid)}</b><span>Paid</span></div>
+          <div class="stat${bal > 0 ? " pv-todo" : " pv-in"}"><b>${bal > 0 ? ksh(bal) : "&#10003; Paid"}</b><span>${bal > 0 ? "Balance" : bal < 0 ? ksh(-bal) + " paid ahead" : "Nothing to pay"}</span></div>
+        </div>
+        ${bal > 0 && (I.paybill || acc || link) ? `<div class="pv-pay"><p style="margin:0 0 4px"><b>How to pay</b></p>
+          ${I.paybill ? `<p style="margin:2px 0">M-Pesa → Lipa na M-Pesa → Pay Bill<br>Business number: <b class="pv-big">${esc(I.paybill)}</b></p>` : ""}
+          ${acc ? `<p style="margin:2px 0">Account number: <b class="pv-big">${esc(acc)}</b></p>` : ""}
+          ${link ? `<p style="margin:8px 0 0"><a class="primary pv-link" href="${esc(link)}" target="_blank" rel="noopener">💳 Pay now</a></p>` : ""}</div>` : ""}
+      </div>`;
+    }).join("");
+    return `<section class="panel pv-card"><h2 class="pv-sec">💳 School fees</h2>${rows}
+      ${I.note ? `<p style="margin:8px 0 0">${esc(I.note)}</p>` : ""}
+      <p class="muted" style="margin-bottom:0">The office updates this when your payment arrives, so a new payment can take a day or two to show. Questions about fees? Please ask the school office.</p></section>`;
   }
 
   // A post is "pending" while it needs action, is not done, and its day has not passed.
@@ -374,6 +414,7 @@
     h += pushCard();
     if (S.picErr) h += `<p class="note watch">Some photos could not be opened (${esc(S.picErr)}). Press Refresh in a moment; if it stays, tell the school.</p>`;
     h += weekCard();
+    h += feesCard();
     h += `<section class="panel pv-card"><h2 class="pv-sec">🔔 ${needs.length ? `${needs.length} thing${needs.length === 1 ? "" : "s"} the school needs from you` : "Nothing needed from you right now"}</h2>
       ${needs.length ? needs.map((p) => postHtml(p, true)).join("") : `<p class="muted" style="margin:4px 0 0">When the class needs something (things to bring, a form, a meeting), it shows here.</p>`}</section>`;
     const news = S.posts.filter((p) => !pending(p));
@@ -478,6 +519,9 @@
       photos: [pic("#457b9d", "⚽", 4), pic("#e76f51", "🏃", 5)] });
     S.posts.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     S.kids[0].photo = pic("#8ecae6", "🧒", 0);
+    S.kids[0].lid = "demo-kid";
+    S.fees = { "demo-kid": { term_label: "Term 3 2026", amount_due: 18500, amount_paid: 12000, pay_ref: "MPK-0142", pay_link: "" } };
+    S.feeInfo = { paybill: "123456 (demo)", account_hint: "", pay_link: "https://example.com/demo-payment", note: "Fees are due by the first week of term." };
     return { kids: S.kids };
   }
 

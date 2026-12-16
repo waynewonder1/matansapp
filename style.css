@@ -380,3 +380,17 @@ body.exams-on .autoplan{bottom:96px}
 .pv-box img{max-width:100%;max-height:75vh;border-radius:10px}
 .pv-box p{margin:10px 0;text-align:center}.pv-box p span{opacity:.75}
 .pv-box-btns{display:flex;gap:8px}.pv-box-btns button{margin:0}
+/* school fees (migration 19): staff page and the parent app card */
+.fee-form{display:grid;grid-template-columns:1fr;gap:8px;margin:8px 0 12px}
+@media (min-width:700px){.fee-form{grid-template-columns:1fr 1fr}}
+.fee-form label,.fee-in label{display:flex;flex-direction:column;gap:2px;font-size:.9rem}
+.fee-form input{width:100%}
+.fee-in{display:flex;gap:8px;flex-wrap:wrap;flex:2;min-width:260px}
+.fee-in input{width:130px}
+.fee-all{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pv-fee{padding:10px 0;border-bottom:1px solid var(--line,#2a3a52)}
+.pv-fee:last-of-type{border-bottom:0}
+.pv-fee-stats{grid-template-columns:repeat(3,1fr)!important;margin-top:8px}
+.pv-fee-stats .stat b{font-size:1.1rem}
+.pv-pay{margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05)}
+.pv-big{font-size:1.15rem;letter-spacing:.03em}

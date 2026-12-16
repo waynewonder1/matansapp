@@ -44,7 +44,7 @@ const ACCS=["Large print","Pre-Braille or Braille materials","Kenyan Sign Langua
 const DOMAINS=["Language","Maths","Environment","Creative","Christian RE","Communication and social skills","Daily living skills","Sensory-motor skills","Orientation and mobility","Pre-numeracy and pre-literacy"];
 const GSTAT={active:"Active",achieved:"Achieved",paused:"Paused",dropped:"Dropped"};
 const STALE_DAYS=14;
-let SUP_OK=true,PAR_OK=false,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
+let FEE_OK=false,SUP_OK=true,PAR_OK=false,AI_OK=false,TIER_OK=false,MONTH_OK=false,TEACHID={};
 let PRIV_OK=false,RET=null,BKLAST=null,CLOCK_OK=false,LATE="07:30",EXAM_OK=false,ADAPT_OK=false;  // EXAM_OK: migration 15 (exam bank)  // CLOCK_OK: migration 13 (QR sign-in); LATE: staff are late after this time  // migration 12 (data protection); RET: years records are kept after a child leaves
 
 /* ---------- display settings, saved on this device ---------- */
@@ -166,7 +166,7 @@ async function loadInsight(l){
 // the app slow to open on phones). A check passes only if all its reads work; a missing migration makes it fail.
 async function probeSupport(){
   const ok=(...qs)=>Promise.all(qs.map(q=>run(q))).then(()=>true,()=>false),one=t=>sb.from(t);
-  const [sup,atx,priv,clock,exam,adapt,ai,month,chk,cov,par]=await Promise.all([
+  const [sup,atx,priv,clock,exam,adapt,ai,month,chk,cov,par,fee]=await Promise.all([
     ok(one("learner_goals").select("id").limit(1),one("assessment_records").select("adapted").limit(1)),
     ok(one("attendance").select("late,reason").limit(1),one("staff_attendance").select("id").limit(1)),
     Promise.all([run(one("learners").select("left_on").limit(1)),run(one("matan_settings").select("key,value"))]).then(r=>r[1],()=>null),
@@ -177,8 +177,9 @@ async function probeSupport(){
     ok(one("learner_tiers").select("learner_id").limit(1),one("learner_reports").select("learner_id").limit(1),one("learner_questions").select("month,sub_strand").limit(1),one("learner_goals").select("month").limit(1)),
     ok(one("check_records").select("id").limit(1),one("assessment_notes").select("id").limit(1),one("report_comments").select("term_id").limit(1)),
     ok(one("curriculum_items").select("id").limit(1),one("curriculum_coverage").select("id").limit(1)),
-    ok(one("parent_snapshots").select("learner_id").limit(1),one("parent_links").select("learner_id").limit(1))]);
-  PAR_OK=par;SUP_OK=sup;ATX_OK=atx;CLOCK_OK=clock;EXAM_OK=exam;ADAPT_OK=exam&&adapt;AI_OK=sup&&ai;TIER_OK=MONTH_OK=AI_OK&&month;CHK_OK=chk;COV_OK=cov;
+    ok(one("parent_snapshots").select("learner_id").limit(1),one("parent_links").select("learner_id").limit(1)),
+    ok(one("fee_payment_info").select("id").limit(1))]);   // migration 19 (school fees)
+  PAR_OK=par;FEE_OK=par&&fee;SUP_OK=sup;ATX_OK=atx;CLOCK_OK=clock;EXAM_OK=exam;ADAPT_OK=exam&&adapt;AI_OK=sup&&ai;TIER_OK=MONTH_OK=AI_OK&&month;CHK_OK=chk;COV_OK=cov;
   PRIV_OK=!!priv;RET=null;BKLAST=null;
   if(priv){const r=priv.find(x=>x.key==="retention_years");RET=r&&typeof r.value==="number"?r.value:null;
     const la=priv.find(x=>x.key==="staff_late_after");LATE=la&&typeof la.value==="string"?la.value:"07:30";
@@ -3225,7 +3226,7 @@ function inviteText(l,link){
 // the same as the report card.
 const PM={postMsg:"",cls:"",kind:"update",kindSet:false,text:"",msgs:{},loadedFor:"",sent:{},links:{},linkUsers:{},invs:{},inv:{},busy:"",
   posts:[],reads:{},post:{to:"",title:"",body:"",action:false,due:"",files:[],okPics:false},posting:false,
-  media:{},cphoto:{},purl:{},picBusy:"",ask:null,picMsg:null};
+  media:{},cphoto:{},purl:{},picBusy:"",ask:null,picMsg:null,fees:{},feeInfo:null,feeErr:"",feeMsg:null,feeBusy:"",feeDraft:{}};
 // Ready-made posts for the parent app: [button, title, message, parents need to do something]
 const POST_T=[["Things to bring","Painting project this week","Please send your child with an old shirt or apron and a box of crayons by Wednesday.",true],
   ["Swimming tomorrow","Swimming tomorrow","Please pack a towel, a swimming costume and a snack.",true],
@@ -3283,6 +3284,7 @@ async function loadPm(c){
     rows.forEach(m=>{if(!PM.msgs[m.learner_id])PM.msgs[m.learner_id]=m});
     if(PAR_OK)await loadParentLinks(ids);
   }
+  if(FEE_OK&&isAdmin())await loadFees(ids);
   if(PAR_OK){await loadPosts(c);try{await loadPhotos(ids)}catch(e){PM.photoErr=(e&&e.message)||String(e);console.warn("Photos:",PM.photoErr)}}
   PM.loadedFor=c;
 }
@@ -3355,6 +3357,90 @@ function photosView(c,ls){
   return h+`<p class="muted" style="margin-bottom:0">Record consent only when the guardian has signed the school's photo consent. Only the director can withdraw it (the child's photo is then deleted at once).</p></div>`;
 }
 
+/* ---------- school fees for the parent app (migration 19) ---------- */
+// The office types each child's fee for the term and what has been paid; parents see the balance and how to pay
+// (Paybill, account number, payment link such as TendePay). No money goes through this app.
+// Only the director and the senior teacher see this page; teachers do not see fees.
+const ksh=n=>"KSh "+Number(n||0).toLocaleString("en-GB",{maximumFractionDigits:2});
+const feeNum=v=>{const t=String(v==null?"":v).replace(/[,\s]/g,"").replace(/^ksh/i,"");if(t==="")return 0;const n=Number(t);return isFinite(n)&&n>=0&&n<1e9?Math.round(n*100)/100:NaN};
+const okLink=v=>!v||/^https:\/\/[^\s]+$/.test(v);
+async function loadFees(ids){
+  PM.fees={};PM.feeErr="";
+  try{
+    const [info,rows]=await Promise.all([run(sb.from("fee_payment_info").select("paybill,account_hint,pay_link,note,updated_at").eq("id",1)),
+      ids.length&&CURID?run(sb.from("fee_balances").select("learner_id,amount_due,amount_paid,pay_ref,pay_link,note,updated_at").eq("term_id",CURID).in("learner_id",ids)):[]]);
+    PM.feeInfo=info[0]||{};
+    rows.forEach(r=>{PM.fees[r.learner_id]=r});
+  }catch(e){PM.feeErr=(e&&e.message)||String(e)}
+}
+function feesView(c,ls){
+  const I=PM.feeDraft.info||PM.feeInfo||{},F=PM.fees,D=PM.feeDraft;
+  const due=ls.reduce((a,l)=>a+Number((F[l.id]||{}).amount_due||0),0),paid=ls.reduce((a,l)=>a+Number((F[l.id]||{}).amount_paid||0),0);
+  const owing=ls.filter(l=>F[l.id]&&Number(F[l.id].amount_due)>Number(F[l.id].amount_paid)).length;
+  let h=`<p class="muted" style="margin:10px 0 0">Parents see their own child's fee for <b>${esc(CUR||"this term")}</b>, what is paid, the balance, and how to pay. Parents still pay the school as before (M-Pesa, bank or TendePay): this app never handles money. When a payment arrives, type the new total paid here.</p>
+   ${PM.feeErr?`<p class="note watch">Fees could not be loaded: ${esc(PM.feeErr)}. ${/schema cache|does not exist|Could not find/i.test(PM.feeErr)?"Run <b>Migration 19 school fees</b> in the Supabase SQL Editor (or <b>notify pgrst, 'reload schema';</b>), then refresh this page.":"Check the internet and refresh this page."}</p>`:""}
+   ${PM.feeMsg?`<p class="note ${PM.feeMsg.bad?"watch":"good"}" role="status">${esc(PM.feeMsg.t)}</p>`:""}</div>
+   <div class="panel"><h3 style="margin-top:0">How parents pay (whole school)</h3>
+   <p class="muted" style="margin-top:0">Shown to every parent under School fees. Fill in what the office uses today. Leave a box empty if the school does not use it.</p>
+   <div class="fee-form">
+    <label>M-Pesa Paybill number<input id="fi_paybill" maxlength="20" inputmode="numeric" value="${esc(I.paybill||"")}" placeholder="For example 123456"></label>
+    <label>What parents type as the account number<input id="fi_acc" maxlength="120" value="${esc(I.account_hint||"")}" placeholder="For example: the child's admission number"></label>
+    <label>Payment link (optional, for example a TendePay link)<input id="fi_link" maxlength="500" value="${esc(I.pay_link||"")}" placeholder="https://..."></label>
+    <label>Note for parents (optional)<input id="fi_note" maxlength="300" value="${esc(I.note||"")}" placeholder="For example: Fees are due by the first week of term."></label>
+   </div>
+   <button class="primary" id="fi_save" ${PM.feeBusy==="info"?"disabled":""}>${PM.feeBusy==="info"?"Saving…":"Save payment details"}</button></div>
+   <div class="panel"><h3 style="margin-top:0">${esc(c)}: fees for ${esc(CUR||"this term")}</h3>`;
+  if(PM.loadedFor!==c){return h+`<p class="muted">Loading…</p></div>`}
+  h+=`<p style="margin-top:0"><b>${ksh(paid)}</b> paid of <b>${ksh(due)}</b> · balance <b>${ksh(Math.max(0,due-paid))}</b> · ${owing} ${owing===1?"child":"children"} with a balance</p>
+   <p class="fee-all"><label>Same fee for every child in ${esc(c)} <input id="fa_amt" inputmode="decimal" placeholder="KSh" style="width:120px"></label>
+   <button class="ghost" id="fa_go" ${PM.feeBusy?"disabled":""}>Set for children with no fee yet</button></p>`;
+  h+=ls.map(l=>{
+    const f=F[l.id]||{},d=Number(f.amount_due||0),p=Number(f.amount_paid||0),bal=d-p,busy=PM.feeBusy===l.id,t=D[l.id]||null;
+    const tag=!F[l.id]?`<span class="tag">No fee set</span>`:bal<=0?`<span class="tag ok">&#10003; Paid${bal<0?" ("+ksh(-bal)+" extra)":""}</span>`:`<span class="tag warn">Balance ${ksh(bal)}</span>`;
+    return `<div class="areaRow pm-row fee-row"><span style="display:flex;gap:10px;align-items:center;min-width:200px;flex:1">${av(l,36)}<span><b>${esc(l.name)}</b><br>${tag}</span></span>
+     <span class="fee-in"><label>Fee (KSh)<input data-fdue="${l.id}" inputmode="decimal" value="${t?esc(t.due):F[l.id]?esc(d):""}"></label>
+     <label>Paid so far (KSh)<input data-fpaid="${l.id}" inputmode="decimal" value="${t?esc(t.paid):F[l.id]?esc(p):""}"></label>
+     <label>Account number <span class="muted">(optional)</span><input data-fref="${l.id}" maxlength="40" value="${esc(t?t.ref:f.pay_ref||"")}"></label>
+     <label>Payment link <span class="muted">(optional)</span><input data-flink="${l.id}" maxlength="500" value="${esc(t?t.link:f.pay_link||"")}" placeholder="https://..."></label></span>
+     <span class="pm-btns"><button class="primary" data-fsave="${l.id}" ${busy?"disabled":""}>${busy?"Saving…":"Save"}</button></span>
+     ${f.updated_at?`<span class="muted" style="flex-basis:100%">Last changed ${esc(fmtDate(f.updated_at))}.</span>`:""}</div>`}).join("");
+  return h+`<p class="muted" style="margin-bottom:0">The account number and payment link of a child are only needed if they differ from the school's ones above (for example a TendePay invoice link for that child). Parents never see other children's fees.</p></div>`;
+}
+function bindFees(c){
+  const msg=(t,bad)=>{PM.feeMsg={t,bad:!!bad}};
+  const fi=$("fi_save");if(fi)fi.onclick=async()=>{
+    const row={id:1,paybill:$("fi_paybill").value.trim()||null,account_hint:$("fi_acc").value.trim()||null,pay_link:$("fi_link").value.trim()||null,note:$("fi_note").value.trim()||null,updated_by:ME.id,updated_at:new Date().toISOString()};
+    PM.feeDraft.info=row;
+    if(!okLink(row.pay_link)){msg("The payment link must start with https:// (copy it from TendePay or the bank).",true);return rr()}
+    PM.feeBusy="info";rr();
+    try{await run(sb.from("fee_payment_info").upsert(row,{onConflict:"id"}));PM.feeInfo=row;delete PM.feeDraft.info;msg("Payment details saved. Parents see them under School fees.")}
+    catch(e){msg("Could not save: "+((e&&e.message)||e),true)}
+    PM.feeBusy="";rr()};
+  // Read the typed values BEFORE the page is drawn again (drawing it again would put the old values back).
+  const rowOf=(id,over)=>{
+    const l=byId(id),v=k=>{const el=document.querySelector(`[data-${k}="${id}"]`);return el?el.value.trim():""};
+    if(!over)PM.feeDraft[id]={due:v("fdue"),paid:v("fpaid"),ref:v("fref"),link:v("flink")};
+    const d=over?over.due:feeNum(v("fdue")),p=over?over.paid:feeNum(v("fpaid")),link=(over?over.link:v("flink"))||null;
+    if(isNaN(d)||isNaN(p))throw new Error(`${l.name}: type the fee and the amount paid as numbers only, for example 15000.`);
+    if(!okLink(link))throw new Error(`${l.name}: the payment link must start with https://`);
+    return {learner_id:id,term_id:CURID,term_label:CUR,amount_due:d,amount_paid:p,pay_ref:(over?over.ref:v("fref"))||null,pay_link:link,note:null,updated_by:ME.id,updated_at:new Date().toISOString()}};
+  const save=async(rows,busy,ok)=>{
+    PM.feeBusy=busy;PM.feeMsg=null;rr();
+    try{await run(sb.from("fee_balances").upsert(rows,{onConflict:"learner_id,term_id"}));rows.forEach(r=>{PM.fees[r.learner_id]=r;delete PM.feeDraft[r.learner_id]});msg(ok)}
+    catch(e){msg("Could not save: "+((e&&e.message)||e),true)}
+    PM.feeBusy="";rr()};
+  const noTerm=()=>{if(CURID)return false;msg("There is no term in the database yet, so fees cannot be saved.",true);rr();return true};
+  document.querySelectorAll("[data-fsave]").forEach(b=>b.onclick=()=>{const id=b.dataset.fsave;if(noTerm())return;
+    let row;try{row=rowOf(id)}catch(e){msg(e.message,true);return rr()}
+    save([row],id,`Saved for ${byId(id).name}. Their parent sees it the next time they open the app.`)});
+  const fa=$("fa_go");if(fa)fa.onclick=()=>{
+    const amt=feeNum($("fa_amt").value);if(noTerm())return;
+    if(isNaN(amt)||!amt){msg("Type the fee as a number first, for example 15000.",true);return rr()}
+    const todo=L.filter(l=>l.cls===c&&!PM.fees[l.id]);
+    if(!todo.length){msg(`Every child in ${c} already has a fee. Change a child's fee in their row.`);return rr()}
+    save(todo.map(l=>rowOf(l.id,{due:amt,paid:0,ref:"",link:""})),"all",`Fee of ${ksh(amt)} set for ${todo.length} ${todo.length===1?"child":"children"} in ${c}.`)};
+}
+
 // News for the parent app: this class's posts and whole-school posts, newest first, with who saw them.
 let POST_COLS="id,class_id,audience,title,body,needs_action,due_on,author,created_by,created_at,photos";
 async function loadPosts(c){
@@ -3419,15 +3505,17 @@ function pmView(){
   const vis=visCls();if(!vis.length)return `<p class="muted">You are not set as the teacher of a class yet.</p>`;
   if(!PM.kindSet){PM.kindSet=true;if(PAR_OK)PM.kind="posts"}
   if((PM.kind==="app"||PM.kind==="posts"||PM.kind==="photos")&&!PAR_OK)PM.kind="update";
+  if(PM.kind==="fees"&&!(FEE_OK&&isAdmin()))PM.kind=PAR_OK?"posts":"update";
   const c=PM.cls=vis.includes(PM.cls)?PM.cls:vis[0],ls=L.filter(l=>l.cls===c),notice=PM.kind==="notice",app=PM.kind==="app",posts=PM.kind==="posts";
   const withNum=ls.filter(l=>waNumber(l.phone)),noText=notice&&!PM.text.trim();
   const chips=(k,v,label)=>`<button class="chip" data-${k}="${v}" aria-pressed="${PM[k]===v}">${label}</button>`;
   let h=`<div class="panel"><h2 style="margin-bottom:4px">Messages to parents</h2>
-   ${PM.kind==="photos"?`<p class="muted" style="margin-top:0">Children's photos for the <b>Matan Parents</b> app, and the photo consent they need.</p>`:posts?`<p class="muted" style="margin-top:0">Post news to the <b>Matan Parents</b> app: things to bring, trips, check results, closing days. You see who has read it and, for things to do, who pressed Done.</p>`:`<p class="muted" style="margin-top:0">Send every parent in a class a personal term update or a notice. Each button opens WhatsApp or SMS on <b>your</b> phone with the message ready: check it and press send there. The school pays nothing extra, and messages never mention support tiers, needs or health.</p>`}
+   ${PM.kind==="fees"?`<p class="muted" style="margin-top:0">School fees in the <b>Matan Parents</b> app: each parent sees their own child's fee, balance and how to pay.</p>`:PM.kind==="photos"?`<p class="muted" style="margin-top:0">Children's photos for the <b>Matan Parents</b> app, and the photo consent they need.</p>`:posts?`<p class="muted" style="margin-top:0">Post news to the <b>Matan Parents</b> app: things to bring, trips, check results, closing days. You see who has read it and, for things to do, who pressed Done.</p>`:`<p class="muted" style="margin-top:0">Send every parent in a class a personal term update or a notice. Each button opens WhatsApp or SMS on <b>your</b> phone with the message ready: check it and press send there. The school pays nothing extra, and messages never mention support tiers, needs or health.</p>`}
    <div class="tools">${vis.map(x=>`<button class="chip" data-pmc="${x}" aria-pressed="${c===x}">${x} · ${esc(TEACH[x]||"")}</button>`).join("")}</div>
-   <div class="tools"><span class="muted">Message</span>${PAR_OK?chips("kind","posts","News (parent app)")+chips("kind","photos","Photos")+chips("kind","app","Invite parents"):""}${chips("kind","update","Term update"+(PAR_OK?" (WhatsApp)":" (personal)"))}${chips("kind","notice","Notice"+(PAR_OK?" (WhatsApp)":" (same for all)"))}</div>`;
+   <div class="tools"><span class="muted">Message</span>${PAR_OK?chips("kind","posts","News (parent app)")+chips("kind","photos","Photos")+chips("kind","app","Invite parents")+(FEE_OK&&isAdmin()?chips("kind","fees","School fees"):""):""}${chips("kind","update","Term update"+(PAR_OK?" (WhatsApp)":" (personal)"))}${chips("kind","notice","Notice"+(PAR_OK?" (WhatsApp)":" (same for all)"))}</div>`;
   if(posts)return h+postsView(c,ls);
   if(PM.kind==="photos")return h+photosView(c,ls);
+  if(PM.kind==="fees")return h+feesView(c,ls);
   if(notice){
     h+=`<p style="margin-bottom:4px"><label for="pm_text"><b>Notice</b></label></p>
      <textarea id="pm_text" rows="3" style="width:100%" maxlength="600" placeholder="For example: School closes on Friday at 12 noon.">${esc(PM.text)}</textarea>
@@ -3475,8 +3563,9 @@ function pmView(){
 function bindPm(){
   const c=PM.cls;
   if(PM.loadedFor!==c&&!S.pmLoading){S.pmLoading=true;loadPm(c).then(()=>{S.pmLoading=false;if(S.view==="par")rr()}).catch(e=>{S.pmLoading=false;PM.loadedFor=c;fail(e)})}
-  document.querySelectorAll("[data-pmc]").forEach(b=>b.onclick=()=>{PM.cls=b.dataset.pmc;S.err="";PM.ask=null;PM.picMsg=null;render()});
-  document.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>{PM.kind=b.dataset.kind;PM.ask=null;PM.picMsg=null;rr()});
+  document.querySelectorAll("[data-pmc]").forEach(b=>b.onclick=()=>{PM.cls=b.dataset.pmc;S.err="";PM.ask=null;PM.picMsg=null;PM.feeMsg=null;PM.feeDraft={};render()});
+  document.querySelectorAll("[data-kind]").forEach(b=>b.onclick=()=>{PM.kind=b.dataset.kind;PM.ask=null;PM.picMsg=null;PM.feeMsg=null;rr()});
+  if(PM.kind==="fees")bindFees(c);
   document.querySelectorAll("[data-pmt]").forEach(b=>b.onclick=()=>{PM.text=NOTICE_T[+b.dataset.pmt][1];rr()});
   const ta=$("pm_text");
   if(ta){

@@ -1,0 +1,69 @@
+-- Migration 19: school fees in the parent app (16 Dec 2026).
+-- Run once in the Supabase SQL Editor, after migration 18. Safe to run again.
+--
+-- Parents see, for each of their children: the fee for the term, how much is paid, the balance, and how to pay
+-- (the school's M-Pesa Paybill, the account number to type, and a payment link, for example a TendePay link).
+-- The money itself is never handled by this app: parents pay through M-Pesa, the bank or TendePay as before,
+-- and the office types the amount paid here.
+--
+-- 1. fee_balances: one line per child per term: fee, amount paid, the account number for that child (optional),
+--    a payment link for that child (optional, for example their TendePay invoice link), and a short note.
+--    Only the director and the senior teacher can see or change it in the staff app. A parent sees only the lines
+--    of their own children. Teachers do not see fees.
+-- 2. fee_payment_info: one line for the whole school: Paybill number, what to type as the account number,
+--    a general payment link, and a note. Every signed-in user can read it (it is the school's payment details);
+--    only the director and the senior teacher can change it.
+
+create table if not exists public.fee_balances (
+  learner_id uuid not null references public.learners(id) on delete cascade,
+  term_id integer not null references public.terms(id),
+  term_label text not null default '',
+  amount_due numeric(12,2) not null default 0 check (amount_due >= 0),
+  amount_paid numeric(12,2) not null default 0 check (amount_paid >= 0),
+  pay_ref text check (char_length(pay_ref) <= 40),
+  pay_link text check (char_length(pay_link) <= 500 and pay_link ~ '^https://'),
+  note text check (char_length(note) <= 200),
+  updated_by uuid references public.staff(id),
+  updated_at timestamptz not null default now(),
+  primary key (learner_id, term_id)
+);
+create index if not exists fee_balances_term_idx on public.fee_balances(term_id);
+create index if not exists fee_balances_updated_by_idx on public.fee_balances(updated_by);
+alter table public.fee_balances enable row level security;
+
+drop policy if exists fee_balances_read on public.fee_balances;
+create policy fee_balances_read on public.fee_balances for select to authenticated
+  using ((select public.matan_is_admin()) or learner_id in (select public.matan_parent_learner_ids()));
+drop policy if exists fee_balances_write on public.fee_balances;
+create policy fee_balances_write on public.fee_balances for all to authenticated
+  using ((select public.matan_is_admin())) with check ((select public.matan_is_admin()) and updated_by = (select auth.uid()));
+
+create table if not exists public.fee_payment_info (
+  id smallint primary key default 1 check (id = 1),
+  paybill text check (char_length(paybill) <= 20),
+  account_hint text check (char_length(account_hint) <= 120),
+  pay_link text check (char_length(pay_link) <= 500 and pay_link ~ '^https://'),
+  note text check (char_length(note) <= 300),
+  updated_by uuid references public.staff(id),
+  updated_at timestamptz not null default now()
+);
+create index if not exists fee_payment_info_updated_by_idx on public.fee_payment_info(updated_by);
+alter table public.fee_payment_info enable row level security;
+
+drop policy if exists fee_info_read on public.fee_payment_info;
+create policy fee_info_read on public.fee_payment_info for select to authenticated using (true);
+drop policy if exists fee_info_write on public.fee_payment_info;
+create policy fee_info_write on public.fee_payment_info for all to authenticated
+  using ((select public.matan_is_admin())) with check ((select public.matan_is_admin()) and updated_by = (select auth.uid()));
+
+-- Visitors who are not signed in get nothing from these tables.
+revoke all on public.fee_balances, public.fee_payment_info from anon;
+
+-- Tell the database's web service (PostgREST) about the new tables at once.
+notify pgrst, 'reload schema';
+
+-- Checks: all three should say true.
+select
+  to_regclass('public.fee_balances') is not null as fees,
+  to_regclass('public.fee_payment_info') is not null as pay_info,
+  (select bool_and(relrowsecurity) from pg_class where oid in ('public.fee_balances'::regclass, 'public.fee_payment_info'::regclass)) as rules_on;

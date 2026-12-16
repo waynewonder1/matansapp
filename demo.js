@@ -26,7 +26,7 @@
     "score_reviews", "learner_consents", "learner_support_profiles", "learner_health_notes", "learner_needs", "learner_accommodations", "learner_goals",
     "goal_progress", "learner_questions", "learner_question_records", "staff_attendance", "learner_tiers", "learner_reports", "curriculum_coverage",
     "check_records", "assessment_notes", "report_comments", "audit_log", "matan_settings", "erasure_log", "matan_secrets", "exams", "exam_items",
-    "parent_snapshots", "parent_links", "parent_invites", "school_posts", "post_reads", "push_subscriptions", "child_photos"]) T[k] = [];
+    "parent_snapshots", "parent_links", "parent_invites", "school_posts", "post_reads", "push_subscriptions", "child_photos", "fee_balances", "fee_payment_info"]) T[k] = [];
   T.matan_secrets.push({ key: "clock_secret", value: "demo-clock-secret" });
 
   const STAFF = {
@@ -197,7 +197,7 @@
   }));
 
   /* ---------------- a small stand-in for the Supabase database ---------------- */
-  const NOID = new Set(["matan_secrets", "matan_settings", "attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
+  const NOID = new Set(["fee_balances", "matan_secrets", "matan_settings", "attendance", "learner_support_profiles", "learner_health_notes", "learner_tiers", "learner_reports", "report_comments"]);
   const INTID = new Set(["classes", "learning_areas", "terms", "competencies", "audit_log", "erasure_log"]);
   const DEF = {
     question_variants: { status: "pending", touch_status: "pending", created_at: "now" }, competencies: { source: "curriculum" },
